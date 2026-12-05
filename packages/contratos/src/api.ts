@@ -1,0 +1,251 @@
+/**
+ * Schemas Zod das respostas da NOSSA API (`/api/...`), compartilhados entre a API e a interface.
+ * Não confundir com `portal.ts`, que descreve a API do portal RotaCerta.
+ *
+ * Regras de desenho:
+ * - A API só lê o nosso banco, e o banco guarda o que o portal mandou (inclusive entregas com
+ *   `formato_inesperado`). Por isso os campos de dados da entrega são anuláveis e os textos
+ *   (`status`, `tipo`) são abertos: um status novo ou um campo faltando não pode derrubar a tela.
+ * - Datas e horas saem em ISO 8601 (UTC, `Z`); `previsao_entrega` sai como texto `AAAA-MM-DD`.
+ *   Dinheiro e peso saem como número (o banco guarda `numeric`).
+ * - Nada aqui expõe a sessão do portal (`sessao_portal`) nem o `envio_link`.
+ */
+import { z } from "zod";
+import { ORDENACOES } from "./constantes.ts";
+import { Data, DataHora } from "./portal.ts";
+
+// ---------------------------------------------------------------------------
+// Erros
+// ---------------------------------------------------------------------------
+
+/** Corpo de qualquer resposta de erro da nossa API. */
+export const ErroApiResposta = z.object({
+  erro: z.string(),
+  mensagem: z.string(),
+});
+export type ErroApiResposta = z.output<typeof ErroApiResposta>;
+
+// ---------------------------------------------------------------------------
+// Entregas
+// ---------------------------------------------------------------------------
+
+/** Texto que pode faltar quando a entrega tem formato inesperado. */
+const TextoOuNulo = z.string().nullable();
+
+/** Evento do histórico. Todos os campos são anuláveis: vêm do JSON do portal. */
+export const OcorrenciaApi = z.object({
+  tipo: TextoOuNulo,
+  descricao: TextoOuNulo,
+  local: TextoOuNulo,
+  ocorrido_em: DataHora.nullable(),
+});
+export type OcorrenciaApi = z.output<typeof OcorrenciaApi>;
+
+/** Evento do histórico guardado, com a posição (`seq`; 0 = `entrega_registrada`). */
+export const OcorrenciaHistorico = OcorrenciaApi.extend({
+  seq: z.int().nonnegative(),
+});
+export type OcorrenciaHistorico = z.output<typeof OcorrenciaHistorico>;
+
+/** Uma entrega na lista. */
+export const EntregaItem = z.object({
+  codigo_rastreio: z.string(),
+  nota_fiscal: TextoOuNulo,
+  pedido_cliente: TextoOuNulo,
+  destinatario: z.object({ nome: TextoOuNulo, cidade: TextoOuNulo, uf: TextoOuNulo }),
+  origem: z.object({ cidade: TextoOuNulo, uf: TextoOuNulo }),
+  /** Como o portal informa. A tradução para rótulo amigável é da interface. */
+  status: TextoOuNulo,
+  previsao_entrega: Data.nullable(),
+  entregue_em: DataHora.nullable(),
+  criado_em: DataHora.nullable(),
+  atualizado_em: DataHora.nullable(),
+  ultima_ocorrencia: OcorrenciaApi.nullable(),
+  /** Última gravação vinda do portal (a interface a usa para destacar o que mudou). */
+  sincronizado_em: DataHora,
+  historico_pendente: z.boolean(),
+  formato_inesperado: z.boolean(),
+  ausente_no_portal: z.boolean(),
+});
+export type EntregaItem = z.output<typeof EntregaItem>;
+
+/** Resposta de `GET /api/entregas`. */
+export const ListaEntregasApi = z.object({
+  itens: z.array(EntregaItem),
+  pagina: z.int().positive(),
+  por_pagina: z.int().positive(),
+  total: z.int().nonnegative(),
+  total_paginas: z.int().nonnegative(),
+  /** Maior `sincronizado_em` da base inteira: se mudou, algo foi gravado. Nulo com o banco vazio. */
+  atualizado_ate: DataHora.nullable(),
+});
+export type ListaEntregasApi = z.output<typeof ListaEntregasApi>;
+
+const BooleanoDaUrl = z.preprocess(
+  (v) => (typeof v === "string" ? ["true", "1", "sim"].includes(v.toLowerCase()) : v),
+  z.boolean(),
+);
+
+/** Parâmetros de `GET /api/entregas` (vêm da query string, sempre como texto). */
+export const ParametrosListaApi = z.object({
+  pagina: z.coerce.number().int().min(1).default(1),
+  por_pagina: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.string().trim().min(1).optional(),
+  busca: z.string().trim().min(1).max(200).optional(),
+  ordenar: z.enum(ORDENACOES).default("-criado_em"),
+  incluir_ausentes: BooleanoDaUrl.default(false),
+});
+export type ParametrosListaApi = z.input<typeof ParametrosListaApi>;
+
+/** Alerta aberto de fidelidade da cópia (tabela `alertas`). */
+export const AlertaApi = z.object({
+  id: z.int(),
+  chave: z.string(),
+  tipo: z.string(),
+  codigo_rastreio: z.string().nullable(),
+  detalhes: z.record(z.string(), z.unknown()),
+  contagem: z.int(),
+  primeiro_em: DataHora,
+  ultimo_em: DataHora,
+});
+export type AlertaApi = z.output<typeof AlertaApi>;
+
+/** Resposta de `GET /api/entregas/:codigo`. */
+export const EntregaDetalheApi = EntregaItem.extend({
+  peso_kg: z.number().nullable(),
+  volumes: z.int().nullable(),
+  valor_mercadoria: z.number().nullable(),
+  valor_frete: z.number().nullable(),
+  /** Campos que falharam na validação (só quando `formato_inesperado`). */
+  campos_invalidos: z.array(z.string()),
+  ausente_desde: DataHora.nullable(),
+  historico_ate: DataHora.nullable(),
+  historico_sincronizado_em: DataHora.nullable(),
+  visto_em: DataHora,
+  /** Histórico completo, ordenado por `seq`. Vazio enquanto o detalhe não foi buscado. */
+  ocorrencias: z.array(OcorrenciaHistorico),
+  alertas: z.array(AlertaApi),
+});
+export type EntregaDetalheApi = z.output<typeof EntregaDetalheApi>;
+
+/** Resposta de `POST /api/entregas/:codigo/atualizar`: o pedido como ficou na fila. */
+export const PedidoAtualizacaoApi = z.object({
+  codigo_rastreio: z.string(),
+  prioridade: z.int(),
+  estado: z.enum(["pendente", "esgotada"]),
+  versao: z.int(),
+  solicitado_em: DataHora,
+});
+export type PedidoAtualizacaoApi = z.output<typeof PedidoAtualizacaoApi>;
+
+// ---------------------------------------------------------------------------
+// Status
+// ---------------------------------------------------------------------------
+
+/** Resposta de `GET /api/status`: os status que existem no banco (entregas não ausentes). */
+export const StatusApi = z.object({
+  itens: z.array(z.object({ status: z.string(), total: z.int().nonnegative() })),
+  /** Entregas visíveis (não ausentes), com ou sem status. É o total da lista sem filtro. */
+  total: z.int().nonnegative(),
+  /** Entregas marcadas como ausentes no portal (escondidas por padrão). */
+  ausentes: z.int().nonnegative(),
+});
+export type StatusApi = z.output<typeof StatusApi>;
+
+// ---------------------------------------------------------------------------
+// Sincronização
+// ---------------------------------------------------------------------------
+
+export const ROTAS_PORTAL = ["login", "renovar", "conta", "lista", "detalhe", "painel"] as const;
+
+export const RotaSaudeApi = z.object({
+  rota: z.string(),
+  /** `ok`, `lenta`, `limitada`, `falhando` ou `desconhecido` (aberto: aceita valores novos). */
+  estado: z.string(),
+  desde: DataHora,
+  ultimo_sucesso_em: DataHora.nullable(),
+  ultima_falha_em: DataHora.nullable(),
+  falhas_consecutivas: z.int().nonnegative(),
+  ultimo_erro: z.string().nullable(),
+  latencia_ms: z.int().nullable(),
+});
+export type RotaSaudeApi = z.output<typeof RotaSaudeApi>;
+
+export const SincronizacaoApi = z.object({
+  /** Relógio do servidor da API, para a interface calcular "há X s" sem depender do relógio do navegador. */
+  agora: DataHora,
+  coletor: z.object({
+    /** `iniciando`, `carga`, `operando`, `espera` ou `parado`; nulo se o coletor nunca gravou o estado. */
+    modo: z.string().nullable(),
+    motivo_modo: z.string().nullable(),
+    portal_url: z.string().nullable(),
+    atualizado_em: DataHora.nullable(),
+    ultimo_ciclo_em: DataHora.nullable(),
+  }),
+  /** Carga inicial (fase A). */
+  carga: z.object({
+    concluida: z.boolean(),
+    offset: z.int().nonnegative(),
+    total_inicial: z.int().nullable(),
+    iniciada_em: DataHora.nullable(),
+    complementar: z.boolean(),
+    /** 0 a 100, ou nulo se o total ainda é desconhecido. */
+    percentual: z.number().nullable(),
+  }),
+  incremental: z.object({
+    marca: DataHora.nullable(),
+    ultimo_ciclo_em: DataHora.nullable(),
+  }),
+  reconciliacao: z.object({
+    varredura_id: z.int().nonnegative(),
+    varredura_offset: z.int().nullable(),
+    varredura_iniciada_em: DataHora.nullable(),
+    varredura_teve_erro: z.boolean(),
+    ultima_em: DataHora.nullable(),
+  }),
+  /** Última resposta de `/conta/estado`, só com campos sem segredo. */
+  conta: z
+    .object({
+      nome_empresa: z.string().nullable(),
+      liberado: z.boolean().nullable(),
+      encerrado: z.boolean().nullable(),
+      fim_em: z.string().nullable(),
+    })
+    .nullable(),
+  rotas: z.array(RotaSaudeApi),
+  fila: z.object({
+    pendentes: z.int().nonnegative(),
+    esgotadas: z.int().nonnegative(),
+    por_prioridade: z.array(
+      z.object({ prioridade: z.int(), pendentes: z.int().nonnegative(), esgotadas: z.int().nonnegative() }),
+    ),
+  }),
+  /** Entregas com histórico por buscar (não ausentes). */
+  historicos_pendentes: z.int().nonnegative(),
+  /** Contagem local × contagem do painel do portal, por status. */
+  contagem: z.object({
+    itens: z.array(
+      z.object({
+        status: z.string(),
+        local: z.int().nonnegative(),
+        /** Nulo se o coletor ainda não gravou a contagem do painel. */
+        painel: z.int().nonnegative().nullable(),
+      }),
+    ),
+    total_local: z.int().nonnegative(),
+    total_painel: z.int().nonnegative().nullable(),
+    divergente_ciclos: z.int().nonnegative(),
+  }),
+  entregas: z.object({
+    total: z.int().nonnegative(),
+    ausentes: z.int().nonnegative(),
+    formato_inesperado: z.int().nonnegative(),
+  }),
+  alertas: z.object({
+    abertos: z.int().nonnegative(),
+    /** Os 20 mais recentes. */
+    itens: z.array(AlertaApi),
+  }),
+  contadores: z.record(z.string(), z.unknown()),
+});
+export type SincronizacaoApi = z.output<typeof SincronizacaoApi>;

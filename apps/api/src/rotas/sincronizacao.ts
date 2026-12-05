@@ -1,0 +1,224 @@
+/**
+ * `GET /api/sincronizacao`: o retrato do coletor para a página "Sincronização".
+ *
+ * Lê só `estado_coletor`, `saude_rotas`, `fila_detalhes`, `alertas` e contagens de `entregas`.
+ * NUNCA lê `sessao_portal`. De `estado_coletor.conta_estado` só sai uma lista fixa de campos
+ * (o coletor já grava sem `envio_link`; a lista fixa é a segunda barreira).
+ */
+import type { Conexao } from "@rotacerta/banco";
+import { ROTAS_PORTAL, SincronizacaoApi, type AlertaApi } from "@rotacerta/contratos";
+import type { FastifyPluginAsync } from "fastify";
+import { validar } from "../erros.ts";
+import { iso, isoOuNulo } from "../conversoes.ts";
+
+/** Chaves de `contadores` que nunca saem, mesmo que o coletor as grave por engano. */
+const CHAVE_SECRETA = /token|cookie|senha|password|link|secret|segredo/i;
+
+type LinhaEstado = {
+  portal_url: string | null;
+  modo: string;
+  motivo_modo: string | null;
+  fase_a_concluida: boolean;
+  fase_a_offset: number;
+  fase_a_total_inicial: number | null;
+  fase_a_iniciada_em: Date | null;
+  fase_a_complementar: boolean;
+  marca_incremental: Date | null;
+  ultimo_ciclo_em: Date | null;
+  varredura_id: number;
+  varredura_offset: number | null;
+  varredura_iniciada_em: Date | null;
+  varredura_teve_erro: boolean;
+  ultima_reconciliacao_em: Date | null;
+  conta_estado: unknown;
+  painel_por_status: unknown;
+  contagem_divergente_ciclos: number;
+  contadores: unknown;
+  atualizado_em: Date;
+};
+
+const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function contaSegura(valor: unknown) {
+  if (!ehObjeto(valor)) return null;
+  return {
+    nome_empresa: typeof valor.nome_empresa === "string" ? valor.nome_empresa : null,
+    liberado: typeof valor.liberado === "boolean" ? valor.liberado : null,
+    encerrado: typeof valor.encerrado === "boolean" ? valor.encerrado : null,
+    fim_em: typeof valor.fim_em === "string" ? valor.fim_em : null,
+  };
+}
+
+/** Contagem por status do painel: só números inteiros não negativos. */
+function painelSeguro(valor: unknown): Record<string, number> | null {
+  if (!ehObjeto(valor)) return null;
+  const saida: Record<string, number> = {};
+  for (const [status, n] of Object.entries(valor)) {
+    if (typeof n === "number" && Number.isInteger(n) && n >= 0) saida[status] = n;
+  }
+  return saida;
+}
+
+function contadoresSeguros(valor: unknown): Record<string, unknown> {
+  if (!ehObjeto(valor)) return {};
+  return Object.fromEntries(Object.entries(valor).filter(([chave]) => !CHAVE_SECRETA.test(chave)));
+}
+
+export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
+  return async (app) => {
+    app.get("/api/sincronizacao", async () => {
+      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas] = await Promise.all([
+        sql<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
+            fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, varredura_id, varredura_offset,
+            varredura_iniciada_em, varredura_teve_erro, ultima_reconciliacao_em, conta_estado, painel_por_status,
+            contagem_divergente_ciclos, contadores, atualizado_em
+          from estado_coletor where id = 1`,
+        sql<
+          {
+            rota: string;
+            estado: string;
+            desde: Date;
+            ultimo_sucesso_em: Date | null;
+            ultima_falha_em: Date | null;
+            falhas_consecutivas: number;
+            ultimo_erro: string | null;
+            latencia_ms: number | null;
+          }[]
+        >`select rota, estado, desde, ultimo_sucesso_em, ultima_falha_em, falhas_consecutivas, ultimo_erro, latencia_ms
+          from saude_rotas`,
+        sql<{ prioridade: number; estado: string; total: number }[]>`
+          select prioridade, estado, count(*)::bigint as total from fila_detalhes group by prioridade, estado`,
+        sql<{ status: string | null; total: number }[]>`
+          select status, count(*)::bigint as total from entregas where not ausente_no_portal group by status`,
+        sql<{ visiveis: number; ausentes: number; formato_inesperado: number; historicos_pendentes: number }[]>`
+          select count(*) filter (where not ausente_no_portal)::bigint as visiveis,
+                 count(*) filter (where ausente_no_portal)::bigint as ausentes,
+                 count(*) filter (where formato_inesperado)::bigint as formato_inesperado,
+                 count(*) filter (where historico_pendente and not ausente_no_portal)::bigint as historicos_pendentes
+          from entregas`,
+        sql<{ total: number }[]>`select count(*)::bigint as total from alertas where resolvido_em is null`,
+        sql<
+          {
+            id: number;
+            chave: string;
+            tipo: string;
+            codigo_rastreio: string | null;
+            detalhes: Record<string, unknown>;
+            contagem: number;
+            primeiro_em: Date;
+            ultimo_em: Date;
+          }[]
+        >`select id, chave, tipo, codigo_rastreio, detalhes, contagem, primeiro_em, ultimo_em
+          from alertas where resolvido_em is null order by ultimo_em desc limit 20`,
+      ]);
+
+      // Fila por prioridade.
+      const prioridades = new Map<number, { prioridade: number; pendentes: number; esgotadas: number }>();
+      for (const l of fila) {
+        const p = prioridades.get(l.prioridade) ?? { prioridade: l.prioridade, pendentes: 0, esgotadas: 0 };
+        if (l.estado === "esgotada") p.esgotadas += l.total;
+        else p.pendentes += l.total;
+        prioridades.set(l.prioridade, p);
+      }
+      const porPrioridade = [...prioridades.values()].sort((a, b) => a.prioridade - b.prioridade);
+
+      // Contagem local × painel, por status (união dos dois lados).
+      const painel = painelSeguro(estado?.painel_por_status);
+      const local = new Map<string, number>();
+      for (const l of porStatus) if (l.status !== null) local.set(l.status, l.total);
+      const statusTodos = [...new Set([...local.keys(), ...Object.keys(painel ?? {})])].sort(
+        (a, b) => (local.get(b) ?? 0) - (local.get(a) ?? 0) || a.localeCompare(b),
+      );
+
+      const totalFase = estado?.fase_a_total_inicial ?? null;
+      const percentual =
+        estado?.fase_a_concluida === true
+          ? 100
+          : totalFase && totalFase > 0
+            ? Math.min(100, Math.round(((estado?.fase_a_offset ?? 0) / totalFase) * 1000) / 10)
+            : null;
+
+      const ordemRotas = new Map<string, number>(ROTAS_PORTAL.map((r, i) => [r, i]));
+
+      return validar(SincronizacaoApi, {
+        agora: new Date().toISOString(),
+        coletor: {
+          modo: estado?.modo ?? null,
+          motivo_modo: estado?.motivo_modo ?? null,
+          portal_url: estado?.portal_url ?? null,
+          atualizado_em: isoOuNulo(estado?.atualizado_em),
+          ultimo_ciclo_em: isoOuNulo(estado?.ultimo_ciclo_em),
+        },
+        carga: {
+          concluida: estado?.fase_a_concluida ?? false,
+          offset: estado?.fase_a_offset ?? 0,
+          total_inicial: totalFase,
+          iniciada_em: isoOuNulo(estado?.fase_a_iniciada_em),
+          complementar: estado?.fase_a_complementar ?? false,
+          percentual,
+        },
+        incremental: {
+          marca: isoOuNulo(estado?.marca_incremental),
+          ultimo_ciclo_em: isoOuNulo(estado?.ultimo_ciclo_em),
+        },
+        reconciliacao: {
+          varredura_id: estado?.varredura_id ?? 0,
+          varredura_offset: estado?.varredura_offset ?? null,
+          varredura_iniciada_em: isoOuNulo(estado?.varredura_iniciada_em),
+          varredura_teve_erro: estado?.varredura_teve_erro ?? false,
+          ultima_em: isoOuNulo(estado?.ultima_reconciliacao_em),
+        },
+        conta: contaSegura(estado?.conta_estado),
+        rotas: rotas
+          .map((r) => ({
+            rota: r.rota,
+            estado: r.estado,
+            desde: iso(r.desde),
+            ultimo_sucesso_em: isoOuNulo(r.ultimo_sucesso_em),
+            ultima_falha_em: isoOuNulo(r.ultima_falha_em),
+            falhas_consecutivas: r.falhas_consecutivas,
+            ultimo_erro: r.ultimo_erro,
+            latencia_ms: r.latencia_ms,
+          }))
+          .sort((a, b) => (ordemRotas.get(a.rota) ?? 99) - (ordemRotas.get(b.rota) ?? 99)),
+        fila: {
+          pendentes: porPrioridade.reduce((s, p) => s + p.pendentes, 0),
+          esgotadas: porPrioridade.reduce((s, p) => s + p.esgotadas, 0),
+          por_prioridade: porPrioridade,
+        },
+        historicos_pendentes: totais?.historicos_pendentes ?? 0,
+        contagem: {
+          itens: statusTodos.map((status) => ({
+            status,
+            local: local.get(status) ?? 0,
+            painel: painel ? (painel[status] ?? 0) : null,
+          })),
+          total_local: totais?.visiveis ?? 0,
+          total_painel: painel ? Object.values(painel).reduce((s, n) => s + n, 0) : null,
+          divergente_ciclos: estado?.contagem_divergente_ciclos ?? 0,
+        },
+        entregas: {
+          total: totais?.visiveis ?? 0,
+          ausentes: totais?.ausentes ?? 0,
+          formato_inesperado: totais?.formato_inesperado ?? 0,
+        },
+        alertas: {
+          abertos: alertasAbertos?.total ?? 0,
+          itens: alertas.map(
+            (a): AlertaApi => ({
+              id: a.id,
+              chave: a.chave,
+              tipo: a.tipo,
+              codigo_rastreio: a.codigo_rastreio,
+              detalhes: a.detalhes,
+              contagem: a.contagem,
+              primeiro_em: iso(a.primeiro_em),
+              ultimo_em: iso(a.ultimo_em),
+            }),
+          ),
+        },
+        contadores: contadoresSeguros(estado?.contadores),
+      });
+    });
+  };
+}

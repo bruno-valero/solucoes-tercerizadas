@@ -9,6 +9,7 @@
     "build": "vite build"
   },
   "devDependencies": {
+    "@rotacerta/contratos": "workspace:*",
     "@tanstack/react-query": "^5.90.5",
     "@types/node": "^24.19.4",
     "@types/react": "^19.2.2",
