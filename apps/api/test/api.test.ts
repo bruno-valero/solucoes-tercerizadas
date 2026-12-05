@@ -560,6 +560,71 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
     });
   });
 
+  describe("faixa de aviso: falha técnica persistente de rota (saude_rotas)", () => {
+    const falhas = async () => ((await get("/api/sincronizacao")).corpo.avisos_portal as Corpo[]).filter((a) => a.tipo === "falha_tecnica");
+    const definir = (rota: string, estado: string, segundos: number, erro: string | null = null) =>
+      sql`update saude_rotas set estado = ${estado}, desde = now() - make_interval(secs => ${segundos}), ultimo_erro = ${erro},
+          ultimo_sucesso_em = now() - make_interval(secs => ${segundos + 30}), falhas_consecutivas = 4 where rota = ${rota}`;
+    let original: Corpo[];
+    before(async () => {
+      original = await sql<Corpo[]>`select * from saude_rotas`;
+    });
+    after(async () => {
+      for (const r of original) {
+        await sql`update saude_rotas set estado = ${r.estado}, desde = ${r.desde}, ultimo_sucesso_em = ${r.ultimo_sucesso_em},
+            ultima_falha_em = ${r.ultima_falha_em}, falhas_consecutivas = ${r.falhas_consecutivas}, ultimo_erro = ${r.ultimo_erro}, latencia_ms = ${r.latencia_ms}
+          where rota = ${r.rota}`;
+      }
+    });
+
+    it("só conta rota `falhando` há mais de 60 s; outros estados e falha recente não geram aviso", async () => {
+      await definir("lista", "falhando", 30);
+      assert.deepEqual(await falhas(), [], "falhando há 30 s: ainda não é persistente");
+      await definir("lista", "falhando", 59);
+      assert.deepEqual(await falhas(), [], "59 s");
+      await definir("lista", "falhando", 61);
+      assert.equal((await falhas()).length, 1, "61 s");
+      for (const estado of ["ok", "lenta", "limitada", "desconhecido"]) {
+        await definir("lista", estado, 600);
+        assert.deepEqual(await falhas(), [], `estado ${estado} não é falha`);
+      }
+    });
+
+    it("expõe rota, desde, último sucesso, último erro redigido e curto, e falhas consecutivas", async () => {
+      const longo = "HTTP 500 " + "x".repeat(1000);
+      await definir("detalhe", "falhando", 120, `${longo} Bearer segredo123 rc_rt=cookiesecreto`);
+      const [f] = await falhas();
+      assert.equal(f!.rota, "detalhe");
+      assert.equal(f!.falhas_consecutivas, 4);
+      assert.ok(Math.abs(Date.now() - Date.parse(f!.desde) - 120_000) < 5_000);
+      assert.ok(Math.abs(Date.now() - Date.parse(f!.ultimo_sucesso_em) - 150_000) < 5_000);
+      assert.ok(f!.ultimo_erro.startsWith("HTTP 500"));
+      assert.ok(f!.ultimo_erro.length <= 301, "truncado");
+      const r = await app.inject({ method: "GET", url: "/api/sincronizacao" });
+      assert.ok(!/segredo123|cookiesecreto/.test(r.body));
+      await definir("detalhe", "ok", 600);
+    });
+
+    it("cada rota, menos o painel; login e renovar saem separados para a interface combinar", async () => {
+      for (const rota of ["login", "renovar", "conta", "lista", "detalhe", "painel"]) await definir(rota, "falhando", 120, "HTTP 500");
+      const rotas = (await falhas()).map((f) => f.rota).sort();
+      assert.deepEqual(rotas, ["conta", "detalhe", "lista", "login", "renovar"], "o painel não gera aviso");
+      // Voltou a ok: a faixa some.
+      await definir("lista", "ok", 600);
+      assert.deepEqual((await falhas()).map((f) => f.rota).sort(), ["conta", "detalhe", "login", "renovar"]);
+      for (const rota of ["login", "renovar", "conta", "detalhe", "painel"]) await definir(rota, "ok", 600);
+      assert.deepEqual(await falhas(), []);
+    });
+
+    it("rota que nunca teve sucesso: ultimo_sucesso_em nulo", async () => {
+      await definir("conta", "falhando", 120);
+      await sql`update saude_rotas set ultimo_sucesso_em = null where rota = 'conta'`;
+      const [f] = await falhas();
+      assert.equal(f!.ultimo_sucesso_em, null);
+      await definir("conta", "ok", 600);
+    });
+  });
+
   describe("banco indisponível", () => {
     it("responde 503 em JSON, não 500", async () => {
       const ruim = criarConexao("postgres://rotacerta:rotacerta@127.0.0.1:1/rotacerta", { connect_timeout: 2 });

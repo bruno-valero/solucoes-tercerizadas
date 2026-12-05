@@ -190,23 +190,34 @@ export type RotaSaudeApi = z.output<typeof RotaSaudeApi>;
 /** Tipos de alerta que a interface mostra numa faixa no topo de todas as telas. */
 export const TIPOS_AVISO_PORTAL = ["mudanca_no_portal", "portal_descontinuacao"] as const;
 
+/** Uma rota em `falhando` há mais tempo que isto é falha técnica persistente (aviso `falha_tecnica`). */
+export const FALHA_PERSISTENTE_SEGUNDOS = 60;
+
 /**
- * Alerta aberto do coletor sobre o PORTAL (não sobre uma entrega): `mudanca_no_portal` (algo
- * técnico mudou e os dados podem estar velhos) ou `portal_descontinuacao` (o portal anunciou o
- * fim de um recurso). Textos já redigidos (sem segredos) e curtos; some quando o alerta é resolvido.
+ * Aviso sobre o PORTAL (não sobre uma entrega), para a faixa no topo de todas as telas:
+ * - `mudanca_no_portal` (alerta do coletor): algo técnico mudou e os dados podem estar velhos;
+ * - `portal_descontinuacao` (alerta do coletor): o portal anunciou o fim de um recurso;
+ * - `falha_tecnica` (derivado de `saude_rotas`): uma rota está `falhando` há mais de
+ *   `FALHA_PERSISTENTE_SEGUNDOS` (o `painel` não gera aviso: só afeta a conferência de contagens).
+ * Textos já redigidos (sem segredos) e curtos; o aviso some quando o alerta é resolvido ou a rota volta a `ok`.
  */
 export const AvisoPortalApi = z.object({
   id: z.int(),
-  /** `mudanca_no_portal` ou `portal_descontinuacao` (aberto: a interface trata o desconhecido como aviso). */
+  /** `mudanca_no_portal`, `portal_descontinuacao` ou `falha_tecnica` (aberto: a interface ignora o que não conhece). */
   tipo: z.string(),
   rota: z.string().nullable(),
   /** Status HTTP que revelou a mudança, quando há. */
   status: z.int().nullable(),
   codigo: z.string().nullable(),
   evidencia: z.string().nullable(),
-  /** Desde quando os dados podem estar velhos (do alerta; se faltar, o `primeiro_em` dele). */
+  /** Alerta: desde quando os dados podem estar velhos (se faltar, o `primeiro_em` dele). Falha: desde quando a rota falha. */
   desde: DataHora,
   ultimo_em: DataHora,
+  /** Só em `falha_tecnica`: último sucesso da rota (nulo se nunca houve). */
+  ultimo_sucesso_em: DataHora.nullable(),
+  /** Só em `falha_tecnica`: último erro, redigido e curto. */
+  ultimo_erro: z.string().nullable(),
+  falhas_consecutivas: z.int().nonnegative().nullable(),
 });
 export type AvisoPortalApi = z.output<typeof AvisoPortalApi>;
 
@@ -289,7 +300,7 @@ export const SincronizacaoApi = z.object({
     ausentes_itens: z.array(z.object({ codigo_rastreio: z.string(), ausente_desde: DataHora.nullable() })),
     formato_inesperado_itens: z.array(z.object({ codigo_rastreio: z.string(), campos_invalidos: z.array(z.string()) })),
   }),
-  /** Faixa de aviso do portal para todas as telas (alertas abertos dos `TIPOS_AVISO_PORTAL`, no máximo 5). */
+  /** Faixa de aviso do portal para todas as telas: mudança técnica, falha de rota e descontinuação (no máximo 12). */
   avisos_portal: z.array(AvisoPortalApi),
   alertas: z.object({
     abertos: z.int().nonnegative(),

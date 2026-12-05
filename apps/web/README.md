@@ -43,7 +43,20 @@ O estado da navegação vive na URL (sem roteador): voltar do detalhe devolve a 
 
 Só o que foi tocado a partir da faixa de aviso do portal segue o alvo; o resto continua na pasta única e ainda não foi movido: `dominio/avisosPortal.ts` (regra de exibição, sem React), `aplicacao/useFaixasDoPortal.ts` (caso de uso), `apresentacao/FaixaDoPortal.tsx` e `apresentacao/App.tsx`.
 
-A faixa de aviso (`mudanca_no_portal` em vermelho, `portal_descontinuacao` em amarelo) aparece abaixo do topo em todas as telas e some quando o alerta é resolvido.
+A faixa de aviso aparece abaixo do topo em todas as telas, sempre com o título "Falha ou mudança técnica no portal", e some quando o alerta é resolvido ou a rota volta a `ok`. A regra (`dominio/avisosPortal.ts`) segue `docs/modelo/rotas.md` ("Rota fora"):
+
+| Aviso | Cor | Consequência dita |
+|---|---|---|
+| `mudanca_no_portal` | vermelha | dados possivelmente velhos desde a hora do alerta |
+| Falha da `lista` | vermelha | mudanças e entregas novas não chegam; lista desatualizada desde o último sucesso |
+| Falha do `detalhe` | amarela | históricos de entregas que mudaram incompletos; status e demais campos seguem pela lista |
+| `login` e `renovar` juntas | vermelha | se a sessão expirar, a sincronização para |
+| Só uma delas | amarela | a outra serve de alternativa |
+| Falha da `conta` | amarela | estado da conta não confirmado |
+| Falha do `painel` | sem faixa | só afeta a conferência de contagens (fica na página Sincronização) |
+| `portal_descontinuacao` | amarela | planejar a adaptação |
+
+No máximo uma faixa por rota: a mudança técnica vence a falha da mesma rota.
 
 ## Não verificado
 

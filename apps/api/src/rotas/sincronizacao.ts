@@ -7,7 +7,7 @@
  * (erros, motivo, detalhes de alerta) passa por `seguranca.ts`; contadores só saem se numéricos.
  */
 import type { Conexao } from "@rotacerta/banco";
-import { ROTAS_PORTAL, SincronizacaoApi, TIPOS_AVISO_PORTAL, type AlertaApi, type AvisoPortalApi } from "@rotacerta/contratos";
+import { FALHA_PERSISTENTE_SEGUNDOS, ROTAS_PORTAL, SincronizacaoApi, TIPOS_AVISO_PORTAL, type AlertaApi, type AvisoPortalApi } from "@rotacerta/contratos";
 import type { FastifyPluginAsync } from "fastify";
 import { validar } from "../erros.ts";
 import { iso, isoOuNulo } from "../conversoes.ts";
@@ -59,7 +59,7 @@ function painelSeguro(valor: unknown): Record<string, number> | null {
 }
 
 /** Alerta de portal -> forma da API. Tolera `detalhes` de qualquer forma; textos redigidos e curtos. */
-function avisoDoPortal(a: { id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }): AvisoPortalApi {
+function avisoDoAlerta(a: { id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }): AvisoPortalApi {
   const d = detalhesSeguros(a.detalhes);
   const texto = (v: unknown) => (typeof v === "string" && v.trim() ? textoCurto(v) : null);
   const desde = typeof d.desde === "string" && !Number.isNaN(Date.parse(d.desde)) ? new Date(d.desde) : a.primeiro_em;
@@ -73,13 +73,34 @@ function avisoDoPortal(a: { id: number; tipo: string; detalhes: unknown; primeir
     evidencia: texto(d.evidencia) ?? texto(d.sunset) ?? texto(d.deprecation),
     desde: desde.toISOString(),
     ultimo_em: iso(a.ultimo_em),
+    ultimo_sucesso_em: null,
+    ultimo_erro: null,
+    falhas_consecutivas: null,
+  };
+}
+
+/** Rota `falhando` há mais de 60 s -> aviso `falha_tecnica`. O erro vem de texto livre do coletor: redigido e curto. */
+function avisoDeFalha(f: { rota: string; desde: Date; ultimo_sucesso_em: Date | null; ultimo_erro: string | null; falhas_consecutivas: number; agora: Date }): AvisoPortalApi {
+  const erro = redigirOuNulo(f.ultimo_erro);
+  return {
+    id: 0, // não vem de alerta; a rota identifica o aviso
+    tipo: "falha_tecnica",
+    rota: f.rota,
+    status: null,
+    codigo: null,
+    evidencia: null,
+    desde: iso(f.desde),
+    ultimo_em: iso(f.agora),
+    ultimo_sucesso_em: isoOuNulo(f.ultimo_sucesso_em),
+    ultimo_erro: erro === null ? null : textoCurto(erro),
+    falhas_consecutivas: f.falhas_consecutivas,
   };
 }
 
 export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
   return async (app) => {
     app.get("/api/sincronizacao", async () => {
-      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos] = await Promise.all([
+      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos, falhas] = await Promise.all([
         sql<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
             fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, varredura_id, varredura_offset,
             varredura_iniciada_em, varredura_teve_erro, ultima_reconciliacao_em, conta_estado, painel_por_status,
@@ -135,6 +156,11 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           select id, tipo, detalhes, primeiro_em, ultimo_em from alertas
           where resolvido_em is null and tipo = any(${sql.array([...TIPOS_AVISO_PORTAL])})
           order by (tipo = 'mudanca_no_portal') desc, ultimo_em desc limit 5`,
+        // Falha persistente: rota `falhando` há mais de 60 s. O painel não entra (só afeta a conferência de contagens).
+        sql<{ rota: string; desde: Date; ultimo_sucesso_em: Date | null; ultimo_erro: string | null; falhas_consecutivas: number; agora: Date }[]>`
+          select rota, desde, ultimo_sucesso_em, ultimo_erro, falhas_consecutivas, now() as agora from saude_rotas
+          where estado = 'falhando' and rota <> 'painel' and desde < now() - make_interval(secs => ${FALHA_PERSISTENTE_SEGUNDOS})
+          order by desde`,
       ]);
 
       // Fila por prioridade.
@@ -235,7 +261,7 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           ausentes_itens: ausentes.map((a) => ({ codigo_rastreio: a.codigo_rastreio, ausente_desde: isoOuNulo(a.ausente_desde) })),
           formato_inesperado_itens: formato,
         },
-        avisos_portal: avisos.map(avisoDoPortal),
+        avisos_portal: [...avisos.map(avisoDoAlerta), ...falhas.map(avisoDeFalha)].slice(0, 12),
         alertas: {
           abertos: alertasAbertos?.total ?? 0,
           itens: alertas.map(
