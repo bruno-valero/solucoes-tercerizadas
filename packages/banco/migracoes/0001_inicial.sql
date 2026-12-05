@@ -3,8 +3,11 @@
 -- Revisado nas duas rodadas do ponto de controle 1 (Haiku × Sonnet × Opus).
 --
 -- CHECKs só valem para o que o NOSSO código escreve (contadores, offsets, coerência entre
--- colunas). Dados do portal nunca têm CHECK: um valor inesperado (ex.: frete negativo) é
--- gravado e marcado formato_inesperado pela validação Zod, em vez de a linha ser perdida.
+-- colunas). Dados do portal nunca têm CHECK: o banco só saberia recusar a gravação, e a
+-- entrega ficaria velha ou se perderia. Quebra de FORMATO (ex.: valor_frete como texto) é
+-- marcada formato_inesperado pela validação Zod. Valor estranho em formato válido (ex.:
+-- frete negativo) é gravado como veio: julgar se faz sentido é regra de negócio (camada de
+-- domínio), não da sincronização.
 
 -- ---------------------------------------------------------------------------
 -- Entregas: uma linha por código de rastreio (I1), no estado mais recente do portal.

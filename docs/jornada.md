@@ -190,7 +190,7 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
   - **Credenciais:** regra estrita que recusa vazio, `""` e espaços; vale também no `make dev`. A API e o migrador no host não recebem mais a senha. A contingência usa um **arquivo de sobreposição** do Compose, então as credenciais reais não chegam ao coletor do falso nem por engano. O `.env.example` orienta usar só aspas simples.
   - **Contingência sempre do zero**, com healthcheck do falso.
   - **Banco:** `CHECK`s de coerência; `bigint` lido como número; o migrador falha se uma migração aplicada sumir; `.gitattributes` fixa o fim de linha dos `.sql`.
-  - **Decisão da IA:** a proposta falava em "não negatividade", mas a IA pôs `CHECK`s **só no que o nosso código escreve**. Um frete negativo vindo do portal é gravado e marcado pela validação, em vez de a entrega se perder.
+  - **Decisão da IA:** a proposta falava em "não negatividade", mas a IA pôs `CHECK`s **só no que o nosso código escreve**. O banco só saberia recusar a gravação de um dado estranho do portal, e a entrega ficaria velha ou se perderia.
 - **Fechamento, feito pelo agente do falso**, retomado com o contexto porque a cópia de trabalho foi mantida (lição da entrada 15):
   - "observado" só onde há amostra;
   - mutação silenciosa só em campos corrigíveis, nunca em `criado_em`;
@@ -205,3 +205,5 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
   - em `-atualizado_em`, uma entrega que muda durante a leitura falta naquela passada e é pega no ciclo seguinte;
   - com empates instáveis houve saltos em 3 de 5 sementes. Por isso a autoverificação e a reconciliação não são opcionais.
 - **Ponto de controle 1 fechado.** Próximo passo: a etapa 6, o núcleo do coletor, que abre com o teste de integração do banco e as guardas de partida.
+- **Erro da IA, notado por ela mesma ao explicar o fluxo ao candidato:** ela tinha dito, e escrito no schema, no plano e nesta entrada, que um frete negativo seria "marcado como formato inesperado pela validação". É falso: o schema exige só um número, e −10 é um número. A marca vale para quebra de **formato** (tipo errado, data fora do padrão), não para um valor estranho num formato válido. Os três textos foram corrigidos.
+- **Decisão do candidato: julgar se um dado faz sentido é da camada de domínio, não da sincronização.** A IA sugeriu tratar valores negativos como anomalia, com alerta. O candidato recusou: a sincronização é **infraestrutura** e o banco é literalmente a cópia do portal, então ela grava o que o portal manda. Decidir o que é "errado" (frete negativo etc.) é **regra de negócio**, que cabe a uma camada de domínio com a sua própria análise.

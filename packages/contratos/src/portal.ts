@@ -129,8 +129,9 @@ export const ListaEntregasBruta = paginado(z.unknown());
 
 /**
  * Parâmetros de `GET /v2/entregas`. inferido (bundle). Valores vazios não são enviados.
- * PENDENTE de validar no portal real: o máximo de `por_pagina` e o formato aceito em
- * `atualizado_desde` (a tela envia `datetime-local`, ex.: `2026-12-04T19:00`, sem fuso).
+ * Validado no lote de validação (`amostras-api/validacao/`): `por_pagina` é recortado em
+ * silêncio para 50; `atualizado_desde` é inclusivo e aceita ISO com fuso, sem fuso
+ * (= −03:00, como a tela envia: `2026-12-04T19:00`), UTC com `Z` e só até os minutos.
  */
 export const ParametrosListaEntregas = z.object({
   pagina: z.int().positive().optional(),
