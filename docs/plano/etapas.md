@@ -2,7 +2,7 @@
 
 Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de tempo: a etapa 13 precisa acontecer **com folga antes do fim do acesso** (terça 08/12 07:00).
 
-**Estado atual:** ponto de controle 1 fechado; em andamento, em paralelo: **entrega 6a** do coletor e **etapa 10**.
+**Estado atual:** etapa 10 concluída e revisada; entrega 6a integrada, em revisão; próxima: **entrega 6b**.
 
 ## Antes do plano
 
@@ -20,11 +20,11 @@ Leitura do manual e transcrição para `desafio.md`; login e exploração mínim
 | 4b | **Schema do banco** (migração SQL inicial): contrato entre coletor e API | 4 | ✅ |
 | 5 | Portal falso, com gerador de volume e falhas injetáveis | 2 | ✅ |
 | 5b | Correções do ponto de controle 1, nova revisão dos três modelos e ajustes finais | 3, 4b, 5 | ✅ |
-| 6 | **Núcleo do coletor**, em duas entregas (Opus, esforço alto). **6a:** teste de integração do `packages/banco`, **guardas de partida** ([`sincronizacao.md`](sincronizacao.md)), cliente HTTP com limitador, timeout e 429/5xx/503, sessão persistida e modo de espera. **6b:** fase A, fila de detalhes, incremental e gravação, junto com a etapa 7. Verifica só as invariantes de **sincronização**. Para cada item do [registro de incertezas](../modelo/incertezas.md) com regra 2, implementar a defesa | 5b | 6a em andamento |
+| 6 | **Núcleo do coletor**, em duas entregas (Opus, esforço alto). **6a:** teste de integração do `packages/banco`, **guardas de partida** ([`sincronizacao.md`](sincronizacao.md)), cliente HTTP com limitador, timeout e 429/5xx/503, sessão persistida e modo de espera. **6b:** fase A, fila de detalhes, incremental e gravação, junto com a etapa 7. Verifica só as invariantes de **sincronização**. Para cada item do [registro de incertezas](../modelo/incertezas.md) com regra 2, implementar a defesa | 5b | 6a ✅ (em revisão); 6b próxima |
 | 7 | **Testes de cenário** no portal falso, na entrega 6b: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada, conta em espera), conferir que **base = portal** (I11) | 6a | |
 | 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir o que o [registro de incertezas](../modelo/incertezas.md) marca com a regra 3 (duração da carga, latência, atraso de visibilidade, janela do limite); reconciliação em **modo observação**; reler ~10 entregas após ~30 min. Atualizar o registro | 7 | |
 | 9 | Reconciliação completa; ajustes a partir das medições | 8 | |
-| 10 | API e interface ([`interface.md`](interface.md)), Sonnet com esforço alto | 3 (paralelo a 6–9, com dados de desenvolvimento) | em andamento |
+| 10 | API e interface ([`interface.md`](interface.md)), Sonnet com esforço alto | 3 (paralelo a 6–9, com dados de desenvolvimento) | ✅ revisada (uma rodada) |
 | 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | |
 | 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | |
 | 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | |
