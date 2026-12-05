@@ -153,6 +153,17 @@ const erro = (status: number, codigo: string, mensagem: string, cabecalhos?: Res
   ...(cabecalhos ? { cabecalhos } : {}),
 });
 
+/**
+ * 404 de rota inexistente. OBSERVADO (sonda de versões, `/v1` e `/v3` de entregas): corpo
+ * `{"detail": "Not Found"}`, sem `X-RateLimit-*` e sem o envelope `{"erro", "mensagem"}` da aplicação.
+ * O 404 do DETALHE de um código inexistente é outro: `nao_encontrado` com mensagem.
+ */
+const rotaNaoEncontrada = (): Resposta => ({ status: 404, corpo: { detail: "Not Found" } });
+
+/** Valores padrão da falha `descontinuacao`. HIPÓTESE: o real nunca mandou `Deprecation` nem `Sunset`. */
+const DEPRECATION_PADRAO = "true";
+const SUNSET_PADRAO = "Thu, 31 Dec 2026 23:59:59 GMT";
+
 const PAGINA_MANUTENCAO =
   '<!DOCTYPE html>\n<html lang="pt-BR"><head><meta charset="utf-8"><title>503 Serviço indisponível</title></head>' +
   "<body><h1>Portal em manutenção</h1><p>Voltamos em instantes.</p></body></html>\n";
@@ -322,16 +333,19 @@ function lista(ctx: Contexto, url: URL, vazio: boolean): Resposta {
       });
   const extra = campoExtraDe(ctx, "lista");
   const inicio = (pagina - 1) * porPagina;
-  return {
-    status: 200,
-    corpo: {
-      itens: filtrados.slice(inicio, inicio + porPagina).map((r) => serializarResumo(r, extra)),
-      pagina,
-      por_pagina: porPagina,
-      total: filtrados.length,
-      total_paginas: Math.ceil(filtrados.length / porPagina),
-    },
+  const corpo = {
+    itens: filtrados.slice(inicio, inicio + porPagina).map((r) => serializarResumo(r, extra)),
+    pagina,
+    por_pagina: porPagina,
+    total: filtrados.length,
+    total_paginas: Math.ceil(filtrados.length / porPagina),
   };
+  // Falha `envelope_sem_itens`: 200 sem `itens` e sem `total` (o envelope mudou).
+  if (ctx.falhas.consultar("envelope_sem_itens", "lista")) {
+    const { itens: _itens, total: _total, ...semItens } = corpo;
+    return { status: 200, corpo: semItens };
+  }
+  return { status: 200, corpo };
 }
 
 function detalhe(ctx: Contexto, codigo: string, vazio: boolean): Resposta {
@@ -353,12 +367,24 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
   // Manutenção vem "de fora" da aplicação (nginx): antes de qualquer verificação.
   if (ctx.falhas.consultar("manutencao_503", chave)) return enviarManutencao(res);
 
-  if (req.headers["x-rc-client"] !== CLIENTE_PORTAL) {
+  if (req.headers["x-rc-client"] !== CLIENTE_PORTAL || ctx.falhas.consultar("cliente_nao_suportado", chave)) {
     return enviar(res, erro(400, "cliente_nao_suportado", "Cliente não suportado."));
   }
-  if (!rota) return enviar(res, erro(404, "nao_encontrado", "Rota não encontrada."));
+  // Rota inexistente (ou removida, com a falha `rota_inexistente`): o 404 do framework, antes de
+  // limite, autenticação e de qualquer outra verificação.
+  if (!rota || ctx.falhas.consultar("rota_inexistente", rota.chave)) return enviar(res, rotaNaoEncontrada());
+
+  // Falha `descontinuacao`: a rota segue funcionando, mas as respostas anunciam o fim. Vale para
+  // toda resposta daqui em diante (inclusive erros).
+  const aviso = ctx.falhas.consultar("descontinuacao", rota.chave);
+  const avisos: Record<string, string> = aviso
+    ? { Deprecation: aviso.deprecation ?? DEPRECATION_PADRAO, Sunset: aviso.sunset ?? SUNSET_PADRAO }
+    : {};
+  const saida = (r: Resposta, truncar?: { fracao: number; modo: "corpo" | "conexao" }) =>
+    enviar(res, aviso ? { ...r, cabecalhos: { ...avisos, ...r.cabecalhos } } : r, truncar);
+
   if (!rota.metodos.includes(req.method ?? "")) {
-    return enviar(res, erro(405, "metodo_nao_permitido", "Método não permitido."));
+    return saida(erro(405, "metodo_nao_permitido", "Método não permitido."));
   }
 
   const lento = ctx.falhas.consultar("latencia", rota.chave);
@@ -375,31 +401,35 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
     if (!l.permitido) {
       // HIPÓTESE: o corpo do 429 (código e mensagem) vem do texto do front-end (`bundle/`), não de uma resposta real.
       Object.assign(cabecalhos, retryAfterDe(ctx, l.resetSegundos));
-      return enviar(res, erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos));
+      return saida(erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos));
     }
   }
   if (ctx.falhas.consultar("erro_429", rota.chave)) {
     const login = rota.chave === "login";
     Object.assign(
       cabecalhos,
-      retryAfterDe(ctx, resetV2 ?? (login ? ctx.limiteLogin.config.janelaMs : ctx.limiteApi.config.janelaMs) / 1000),
+      retryAfterDe(ctx, resetV2 ?? (login ? ctx.limiteLogin.config.janelaMs : ctx.limiteApi.janelaAtualMs()) / 1000),
     );
-    return enviar(
-      res,
+    return saida(
       login
         ? erro(429, "limite_excedido", "Muitas tentativas de acesso. Aguarde alguns minutos e tente novamente.", cabecalhos)
         : erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos),
     );
   }
   if (ctx.falhas.consultar("erro_500", rota.chave)) {
-    return enviar(res, erro(500, "erro_interno", "Erro interno do servidor.", cabecalhos));
+    return saida(erro(500, "erro_interno", "Erro interno do servidor.", cabecalhos));
+  }
+  // 503 em JSON, da aplicação (OBSERVADO: `servico_indisponivel` em /v2/entregas e no detalhe, intermitente,
+  // sumia na retentativa). HIPÓTESE: o texto da mensagem e os cabeçalhos de limite (copiados do 500 observado).
+  if (ctx.falhas.consultar("servico_indisponivel_503", rota.chave)) {
+    return saida(erro(503, "servico_indisponivel", "Serviço temporariamente indisponível.", cabecalhos));
   }
 
   if (rota.autenticada) {
     const autorizacao = req.headers.authorization ?? "";
     const token = autorizacao.startsWith("Bearer ") ? autorizacao.slice(7).trim() : undefined;
     const v = ctx.sessoes.verificar(token);
-    if (!v.ok) return enviar(res, erro(401, v.erro, MENSAGENS_AUTH[v.erro] as string, cabecalhos));
+    if (!v.ok) return saida(erro(401, v.erro, MENSAGENS_AUTH[v.erro] as string, cabecalhos));
   }
 
   // Estado da conta sobre /v2 (opcional; o real nunca foi visto nesses estados).
@@ -407,14 +437,14 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
   if (rota.v2 && ctx.efeitoConta.v2 !== "normal") {
     const restricao = restricaoDaConta(ctx);
     if (restricao && ctx.efeitoConta.v2 === "403") {
-      return enviar(res, erro(403, restricao, ERROS_CONTA[restricao], cabecalhos));
+      return saida(erro(403, restricao, ERROS_CONTA[restricao], cabecalhos));
     }
     vazio = restricao !== null;
   }
 
   const json = jsonDe(textoCorpo);
   if (!json.ok && req.method === "POST") {
-    return enviar(res, erro(400, "requisicao_invalida", "Corpo da requisição inválido.", cabecalhos));
+    return saida(erro(400, "requisicao_invalida", "Corpo da requisição inválido.", cabecalhos));
   }
   const corpo = json.ok ? json.valor : undefined;
 
@@ -452,7 +482,7 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
     const f = ctx.falhas.consultar("json_truncado", rota.chave);
     if (f) truncar = { fracao: f.fracao ?? 0.5, modo: f.modo ?? "corpo" };
   }
-  enviar(res, r, truncar);
+  saida(r, truncar);
 }
 
 async function tratarControle(controle: Controle, req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -506,7 +536,7 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
       () => relogio.agora(),
       () => relogio.agoraSim(),
     ),
-    limiteApi: new Limitador(cfg.limiteRequisicoes, () => relogio.agora()),
+    limiteApi: new Limitador(cfg.limiteRequisicoes, () => relogio.agora(), cfg.semente + 7919),
     limiteLogin: new Limitador(cfg.limiteLogin, () => relogio.agora()),
     conta: { ...cfg.conta },
     efeitoConta: { ...cfg.efeitoConta },
@@ -514,6 +544,7 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
     contadores: {},
     sincronizar: () => sim.avancarAte(relogio.agoraSim()),
   };
+  if (cfg.janelaVariavel) ctx.limiteApi.definirJanelaVariavel(cfg.janelaVariavel);
   const controle = criarControle(ctx);
 
   const servidor = createServer((req, res) => {
@@ -537,7 +568,7 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
     } else if (caminho === PREFIXO_API || caminho.startsWith(`${PREFIXO_API}/`)) {
       tarefa = tratarApi(ctx, req, res, url);
     } else if (caminho === "/api" || caminho.startsWith("/api/")) {
-      enviar(res, erro(404, "nao_encontrado", "Rota não encontrada."));
+      enviar(res, rotaNaoEncontrada());
       return;
     } else {
       tarefa = servirEstatico(req, res, cfg.diretorioBundle, caminho);

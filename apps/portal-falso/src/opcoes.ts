@@ -1,6 +1,6 @@
 /** Opções do portal falso e os seus valores padrão. */
 import { join } from "node:path";
-import type { ConfigLimite } from "./limitador.ts";
+import { validarJanelaVariavel, type ConfigLimite, type JanelaVariavel } from "./limitador.ts";
 import type { OpcoesRelogio } from "./relogio.ts";
 
 /** Raiz do repositório (este arquivo fica em `apps/portal-falso/src`). */
@@ -98,6 +98,13 @@ export interface OpcoesPortalFalso {
   cookieTtlMs?: number;
   /** Limite das rotas `/v2`. Padrão 40 por janela de 2 s (o real hoje). */
   limiteRequisicoes?: ConfigLimite;
+  /**
+   * Janela do limite de `/v2` variável: a cada `mudaACadaMs` sorteia-se uma duração entre `minMs` e
+   * `maxMs` (o `janelaMs` de `limiteRequisicoes` deixa de valer). OBSERVADO: o limite ficou em 40 e a
+   * janela (`X-RateLimit-Reset`) variou de ~2 s a ~13 s no mesmo dia, mudando de tempos em tempos;
+   * HIPÓTESE: o ritmo da mudança e a forma do sorteio (uniforme) são suposição. Padrão: desligada.
+   */
+  janelaVariavel?: JanelaVariavel;
   /** Limite de tentativas de login. Padrão 10 por 5 minutos. */
   limiteLogin?: ConfigLimite;
   /** Recebe uma linha por requisição atendida. */
@@ -127,6 +134,7 @@ export interface OpcoesResolvidas {
   tokenTtlMs: number;
   cookieTtlMs: number;
   limiteRequisicoes: ConfigLimite;
+  janelaVariavel: JanelaVariavel | null;
   limiteLogin: ConfigLimite;
   log: ((linha: string) => void) | undefined;
 }
@@ -166,6 +174,7 @@ export function resolverOpcoes(o: OpcoesPortalFalso): OpcoesResolvidas {
     tokenTtlMs: o.tokenTtlMs ?? 180_000,
     cookieTtlMs: o.cookieTtlMs ?? 8 * 3_600_000,
     limiteRequisicoes: o.limiteRequisicoes ?? { max: 40, janelaMs: 2000 },
+    janelaVariavel: o.janelaVariavel ? validarJanelaVariavel(o.janelaVariavel) : null,
     limiteLogin: o.limiteLogin ?? { max: 10, janelaMs: 300_000 },
     log: o.log,
   };

@@ -12,6 +12,11 @@ export const NOMES_FALHAS = [
   "json_truncado",
   "latencia",
   "campo_novo",
+  "servico_indisponivel_503",
+  "rota_inexistente",
+  "cliente_nao_suportado",
+  "envelope_sem_itens",
+  "descontinuacao",
 ] as const;
 export type NomeFalha = (typeof NOMES_FALHAS)[number];
 
@@ -40,6 +45,10 @@ export interface OpcoesFalha {
   nome?: string;
   /** `campo_novo`: valor fixo; sem ele, varia por entrega. */
   valor?: unknown;
+  /** `descontinuacao`: valor do cabeçalho `Deprecation` (padrão `true`). */
+  deprecation?: string;
+  /** `descontinuacao`: valor do cabeçalho `Sunset`, uma data HTTP (padrão `Thu, 31 Dec 2026 23:59:59 GMT`). */
+  sunset?: string;
 }
 
 export interface EstadoFalha {

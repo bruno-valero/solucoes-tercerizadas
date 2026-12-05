@@ -39,7 +39,7 @@ describe("front-end", () => {
   it("/api desconhecido e /_controle desconhecido não caem no fallback", async () => {
     const api = await c.pedir("GET", "/api/outra", { cliente: null });
     assert.equal(api.status, 404);
-    assert.equal(api.corpo.erro, "nao_encontrado");
+    assert.deepEqual(api.corpo, { detail: "Not Found" });
     const controle = await c.pedir("GET", "/_controle/nao-existe", { cliente: null });
     assert.equal(controle.status, 404);
     assert.equal(controle.corpo.erro, "nao_encontrado");
