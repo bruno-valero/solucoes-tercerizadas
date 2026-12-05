@@ -6,30 +6,37 @@
  *   GET    /_controle/estado
  *   POST   /_controle/avancar                 { ms } ou { minutos } ou { horas }
  *   POST   /_controle/conta                   { liberado?, encerrado?, ativada? }
- *   POST   /_controle/configuracao            { limiteRequisicoes?: {max, janelaMs}, limiteLogin?, tokenTtlMs? }
+ *   POST   /_controle/configuracao            { limiteRequisicoes?: {max, janelaMs}, limiteLogin?, tokenTtlMs?,
+ *                                               efeitoConta?: {v2?, renovar?}, retryAfter?: boolean }
  *   GET    /_controle/falhas
  *   POST   /_controle/falhas/{nome}           { alvo?, requisicoes?, duracaoMs?, probabilidade?, ... }
  *   DELETE /_controle/falhas/{nome}           (ou POST .../{nome}/desligar)
  *   DELETE /_controle/falhas                  (desliga todas)
  *   POST   /_controle/sessoes/invalidar       { manterTokens? }
  *   POST   /_controle/dados/{acao}            status_novo | remover_entrega | ocorrencia_retroativa |
- *                                             ocorrencia_futura | mudanca_silenciosa | criar_entrega
- *   POST   /_controle/dados/desfazer          { id? }  (sem id, desfaz todas)
+ *                                             ocorrencia_futura | atraso_visibilidade | mudanca_silenciosa |
+ *                                             criar_entrega
+ *                                             (ocorrencia_*: { variante?: "i4" | "agora" };
+ *                                              atraso_visibilidade: { atrasoMs? })
+ *   POST   /_controle/dados/desfazer          { id? }  (sem id, desfaz todas). A entrega volta com
+ *                                             `atualizado_em` = horário do desfazer (veja `Simulacao.desfazer`).
  *
  * Falhas: erro_429, manutencao_503, erro_500, json_truncado, latencia, campo_novo.
  */
 import type { Contexto } from "./contexto.ts";
 import { formatarDataHora } from "./datas.ts";
 import type { ConfigLimite } from "./limitador.ts";
-import type { ConfigConta } from "./opcoes.ts";
+import type { ConfigConta, EfeitoConta } from "./opcoes.ts";
 import type { EstadoFalha, OpcoesFalha } from "./falhas.ts";
 import { serializarDetalhe, type Registro } from "./modelo.ts";
-import { ErroControle, type Mutacao } from "./simulacao.ts";
+import { ErroControle, type Mutacao, type VarianteAtualizado } from "./simulacao.ts";
 
 export interface EstadoPortal {
   agora: string;
   agoraSimulada: string;
   modoRelogio: "manual" | "automatico";
+  /** Tempo do protocolo: `real` (anda sozinho) ou `manual` (só `avancar`). */
+  protocoloRelogio: "real" | "manual";
   entregas: number;
   emAndamento: number;
   porStatus: Record<string, number>;
@@ -41,6 +48,8 @@ export interface EstadoPortal {
   limiteRequisicoes: ConfigLimite;
   limiteLogin: ConfigLimite;
   tokenTtlMs: number;
+  efeitoConta: EfeitoConta;
+  retryAfter: boolean;
 }
 
 export interface Controle {
@@ -53,7 +62,13 @@ export interface Controle {
   /** Registra uma entrega nova agora. */
   criarEntrega(): Record<string, unknown>;
   conta: { definir(mudancas: Partial<Pick<ConfigConta, "liberado" | "encerrado" | "ativada">>): void };
-  configurar(mudancas: { limiteRequisicoes?: ConfigLimite; limiteLogin?: ConfigLimite; tokenTtlMs?: number }): void;
+  configurar(mudancas: {
+    limiteRequisicoes?: ConfigLimite;
+    limiteLogin?: ConfigLimite;
+    tokenTtlMs?: number;
+    efeitoConta?: Partial<EfeitoConta>;
+    retryAfter?: boolean;
+  }): void;
   falhas: {
     ativar(nome: string, opcoes?: OpcoesFalha): EstadoFalha;
     desligar(nome: string): boolean;
@@ -64,8 +79,9 @@ export interface Controle {
   dados: {
     statusNovo(p?: { codigo?: string; status?: string; tipo?: string; descricao?: string }): Mutacao;
     removerEntrega(p?: { codigo?: string }): Mutacao;
-    ocorrenciaRetroativa(p?: { codigo?: string; tipo?: string; retroativoMs?: number }): Mutacao;
-    ocorrenciaFutura(p?: { codigo?: string; tipo?: string; futuroMs?: number }): Mutacao;
+    ocorrenciaRetroativa(p?: { codigo?: string; tipo?: string; retroativoMs?: number; variante?: VarianteAtualizado }): Mutacao;
+    ocorrenciaFutura(p?: { codigo?: string; tipo?: string; futuroMs?: number; variante?: VarianteAtualizado }): Mutacao;
+    atrasoVisibilidade(p?: { codigo?: string; tipo?: string; atrasoMs?: number }): Mutacao;
     mudancaSilenciosa(p?: { codigo?: string; campo?: string; valor?: unknown }): Mutacao;
     desfazer(id: number): Mutacao;
     desfazerTodas(): Mutacao[];
@@ -92,6 +108,7 @@ export function criarControle(ctx: Contexto): Controle {
         agora: formatarDataHora(relogio.agora()),
         agoraSimulada: formatarDataHora(relogio.agoraSim()),
         modoRelogio: relogio.modo,
+        protocoloRelogio: relogio.protocolo,
         entregas: sim.registros.size,
         emAndamento,
         porStatus,
@@ -103,6 +120,8 @@ export function criarControle(ctx: Contexto): Controle {
         limiteRequisicoes: { ...ctx.limiteApi.config },
         limiteLogin: { ...ctx.limiteLogin.config },
         tokenTtlMs: ctx.sessoes.ttlTokenMs,
+        efeitoConta: { ...ctx.efeitoConta },
+        retryAfter: ctx.retryAfter,
       };
     },
     entregas() {
@@ -135,6 +154,14 @@ export function criarControle(ctx: Contexto): Controle {
         ctx.limiteLogin.reiniciar();
       }
       if (m.tokenTtlMs !== undefined) ctx.sessoes.definirTtlToken(m.tokenTtlMs);
+      if (m.efeitoConta) {
+        const v2 = m.efeitoConta.v2;
+        if (v2 !== undefined && v2 !== "normal" && v2 !== "vazio" && v2 !== "403") {
+          throw new ErroControle(400, `efeitoConta.v2 inválido: ${String(v2)}.`);
+        }
+        ctx.efeitoConta = { ...ctx.efeitoConta, ...m.efeitoConta };
+      }
+      if (m.retryAfter !== undefined) ctx.retryAfter = m.retryAfter === true;
     },
     falhas: {
       ativar: (nome, opcoes) => ctx.falhas.ativar(nome, opcoes),
@@ -151,6 +178,7 @@ export function criarControle(ctx: Contexto): Controle {
       removerEntrega: (p) => (ctx.sincronizar(), sim.removerEntrega(p)),
       ocorrenciaRetroativa: (p) => (ctx.sincronizar(), sim.ocorrenciaComData("ocorrencia_retroativa", p)),
       ocorrenciaFutura: (p) => (ctx.sincronizar(), sim.ocorrenciaComData("ocorrencia_futura", p)),
+      atrasoVisibilidade: (p) => (ctx.sincronizar(), sim.atrasoVisibilidade(p)),
       mudancaSilenciosa: (p) => (ctx.sincronizar(), sim.mudancaSilenciosa(p)),
       desfazer: (id) => sim.desfazer(id),
       desfazerTodas: () => sim.desfazerTodas(),
@@ -215,6 +243,8 @@ export function tratarControleHttp(
           return ok(controle.dados.ocorrenciaRetroativa(p));
         case "ocorrencia_futura":
           return ok(controle.dados.ocorrenciaFutura(p));
+        case "atraso_visibilidade":
+          return ok(controle.dados.atrasoVisibilidade(p));
         case "mudanca_silenciosa":
           return ok(controle.dados.mudancaSilenciosa(p));
         case "criar_entrega":

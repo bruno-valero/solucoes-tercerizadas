@@ -31,6 +31,13 @@ export interface Cliente {
   entrar(): Promise<{ token: string; cookie: string }>;
 }
 
+/**
+ * O tempo do protocolo (token, cookie, janela do limite, duração das falhas) só anda com
+ * `controle.avancar`. Os testes que vencem token, cookie ou janela sem esperar usam isto; o padrão
+ * do portal é o protocolo em tempo real (relógio híbrido).
+ */
+export const PROTOCOLO_MANUAL = { relogio: { protocolo: "manual" } } as const satisfies OpcoesPortalFalso;
+
 /** Sobe um portal falso pequeno e determinístico; fecha ao fim do arquivo de teste. */
 export async function subir(opcoes: OpcoesPortalFalso = {}): Promise<Cliente> {
   const portal = await criarPortalFalso({

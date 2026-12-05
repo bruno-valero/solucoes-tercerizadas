@@ -85,6 +85,11 @@ export interface Registro {
   plano: string[];
   /** Quando acontece o próximo passo do plano (ms); `null` se a entrega terminou. */
   proximaEm: number | null;
+  /**
+   * Só nos grupos de empate (`empates: "instavel"`): os intervalos entre as ocorrências, iguais
+   * para todos do grupo. É o que mantém `atualizado_em` empatado enquanto a entrega anda.
+   */
+  intervalos?: number[];
 }
 
 export function localDaOcorrencia(tipo: string, r: Pick<Registro, "origem" | "destinatario">): string {

@@ -64,7 +64,9 @@ describe("ordenação", () => {
     assert.deepEqual(padrao, explicita);
   });
 
-  it("-criado_em é decrescente e sem empates", async () => {
+  // "Sem empates" vale SÓ no modo padrão (`empates: "nenhum"`), que imita os 10 itens validados no real.
+  // Com `empates: "instavel"` os empates existem de propósito (veja `empates.test.ts`).
+  it("-criado_em é decrescente e, no modo padrão, sem empates", async () => {
     const itens = await colher("-criado_em");
     for (let i = 1; i < itens.length; i++) assert.ok(ms(itens[i - 1].criado_em) > ms(itens[i].criado_em), `empate ou inversão em ${i}`);
   });

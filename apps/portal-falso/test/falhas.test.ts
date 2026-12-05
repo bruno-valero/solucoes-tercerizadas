@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { EntregaDetalhe, ListaEntregas } from "@rotacerta/contratos";
-import { subir, violacoes } from "../apoio/ajuda.ts";
+import { ehFinal, PROTOCOLO_MANUAL, subir, violacoes } from "../apoio/ajuda.ts";
 
-const c = await subir({ totalGeradas: 200 });
+const c = await subir({ ...PROTOCOLO_MANUAL, totalGeradas: 200 });
 const ctl = c.portal.controle;
 const sessao = await c.entrar();
 let token = sessao.token;
@@ -191,24 +191,86 @@ describe("mudanças nos dados", () => {
     assert.equal((await c.get(`/api/_/v2/entregas/${m.codigo}`, token)).status, 200);
   });
 
-  it("ocorrencia_retroativa: nova ocorrência com data anterior à última; atualizado_em avança", async () => {
-    const m = ctl.dados.ocorrenciaRetroativa();
+  /** Uma entrega ainda em andamento (as mutações de ocorrência preferem estas). */
+  const emAndamento = () => (ctl.entregas() as any[]).find((e) => !ehFinal(e.status));
+  const incremental = async (desde: string, codigo: string) =>
+    (await c.get(`/api/_/v2/entregas?busca=${codigo}&atualizado_desde=${encodeURIComponent(desde)}`, token)).corpo.total;
+
+  it("ocorrencia_retroativa (padrão, respeita a I4): atualizado_em = ocorrido_em, ABAIXO da marca do incremental", async () => {
+    await renovar();
+    const alvo = emAndamento();
+    assert.equal(await incremental(alvo.atualizado_em, alvo.codigo_rastreio), 1);
+    const m = ctl.dados.ocorrenciaRetroativa({ codigo: alvo.codigo_rastreio });
     const e = ctl.entrega(m.codigo) as any;
     const [penultima, ultima] = e.ocorrencias.slice(-2);
     assert.ok(Date.parse(ultima.ocorrido_em) < Date.parse(penultima.ocorrido_em), "data retroativa");
-    assert.equal(e.atualizado_em, ctl.estado().agoraSimulada, "atualizado_em = agora");
-    assert.ok(violacoes(e).some((v) => v.startsWith("I3")));
+    assert.equal(e.atualizado_em, ultima.ocorrido_em, "I4: atualizado_em = ocorrido_em da última");
+    assert.ok(Date.parse(e.atualizado_em) < Date.parse(alvo.atualizado_em), "atualizado_em regrediu");
+    const v = violacoes(e);
+    assert.ok(v.some((x) => x.startsWith("I3")), "quebra a I3 (ordem cronológica)");
+    assert.ok(!v.some((x) => x.startsWith("I4")), "mas não a I4");
+    // Invisível ao incremental que já passou da marca anterior: é o caso que a margem e a reconciliação cobrem.
+    assert.equal(await incremental(alvo.atualizado_em, alvo.codigo_rastreio), 0);
     ctl.dados.desfazer(m.id);
-    assert.deepEqual(violacoes(ctl.entrega(m.codigo) as any), []);
   });
 
-  it("ocorrencia_futura: ocorrência com data no futuro", async () => {
-    const m = ctl.dados.ocorrenciaFutura({ futuroMs: 2 * 3_600_000 });
+  it("ocorrencia_retroativa, variante `agora`: atualizado_em = agora (visível ao incremental, mas quebra a I4)", async () => {
+    const alvo = emAndamento();
+    const m = ctl.dados.ocorrenciaRetroativa({ codigo: alvo.codigo_rastreio, variante: "agora" });
+    const e = ctl.entrega(m.codigo) as any;
+    assert.equal(e.atualizado_em, ctl.estado().agoraSimulada, "atualizado_em = agora");
+    assert.ok(violacoes(e).some((v) => v.startsWith("I4")));
+    assert.equal(await incremental(alvo.atualizado_em, alvo.codigo_rastreio), 1);
+    ctl.dados.desfazer(m.id);
+  });
+
+  it("ocorrencia_futura (padrão, respeita a I4): atualizado_em no futuro; o Date do portal fica atrás dele", async () => {
+    await renovar();
+    const alvo = emAndamento();
+    const m = ctl.dados.ocorrenciaFutura({ codigo: alvo.codigo_rastreio, futuroMs: 2 * 3_600_000 });
     const e = ctl.entrega(m.codigo) as any;
     const agora = Date.parse(ctl.estado().agoraSimulada);
     assert.equal(Date.parse(e.ocorrencias.at(-1).ocorrido_em) - agora, 2 * 3_600_000);
-    assert.ok(Date.parse(e.atualizado_em) <= agora, "atualizado_em não está no futuro");
+    assert.equal(e.atualizado_em, e.ocorrencias.at(-1).ocorrido_em, "I4");
+    assert.equal(Date.parse(e.atualizado_em) - agora, 2 * 3_600_000, "atualizado_em está no futuro");
+    assert.ok(!violacoes(e).some((x) => x.startsWith("I4")));
+    // O coletor deve limitar a marca pelo Date: ele nunca passa de "agora".
+    const r = await c.get(`/api/_/v2/entregas?busca=${m.codigo}`, token);
+    const data = Date.parse(r.headers.get("date") as string);
+    assert.ok(Date.parse(r.corpo.itens[0].atualizado_em) > data, "atualizado_em passa do Date");
     ctl.dados.desfazer(m.id);
+  });
+
+  it("ocorrencia_futura, variante `agora`: ocorrência no futuro, mas atualizado_em = agora", async () => {
+    const m = ctl.dados.ocorrenciaFutura({ futuroMs: 2 * 3_600_000, variante: "agora" });
+    const e = ctl.entrega(m.codigo) as any;
+    const agora = Date.parse(ctl.estado().agoraSimulada);
+    assert.equal(Date.parse(e.ocorrencias.at(-1).ocorrido_em) - agora, 2 * 3_600_000);
+    assert.equal(Date.parse(e.atualizado_em), agora);
+    ctl.dados.desfazer(m.id);
+  });
+
+  it("a variante padrão vem da opção `mutacaoAtualizadoEm`, e variante inválida é recusada", async () => {
+    const x = await subir({ totalGeradas: 50, mutacaoAtualizadoEm: "agora" });
+    const m = x.portal.controle.dados.ocorrenciaFutura({ futuroMs: 3_600_000 });
+    const e = x.portal.controle.entrega(m.codigo) as any;
+    assert.equal(e.atualizado_em, x.portal.controle.estado().agoraSimulada);
+    assert.throws(() => ctl.dados.ocorrenciaFutura({ variante: "outra" as any }), /Variante inválida/);
+  });
+
+  it("desfazer restaura a entrega com atualizado_em = horário do desfazer (sem regredir em silêncio)", async () => {
+    const alvo = emAndamento();
+    const m = ctl.dados.ocorrenciaRetroativa({ codigo: alvo.codigo_rastreio });
+    ctl.avancar(10 * 60_000);
+    ctl.dados.desfazer(m.id);
+    const e = ctl.entrega(alvo.codigo_rastreio) as any;
+    assert.equal(e.atualizado_em, ctl.estado().agoraSimulada, "atualizado_em = horário do desfazer");
+    assert.deepEqual(e.ocorrencias.slice(0, alvo.ocorrencias.length), alvo.ocorrencias, "o histórico voltou");
+    assert.equal(e.status, alvo.status);
+    assert.ok(Date.parse(e.atualizado_em) >= Date.parse(alvo.atualizado_em), "nunca regride");
+    assert.ok(violacoes(e).every((x) => x.startsWith("I4")), "só a I4 deixa de valer (documentado)");
+    await renovar();
+    assert.equal(await incremental(alvo.atualizado_em, alvo.codigo_rastreio), 1);
   });
 
   it("mudanca_silenciosa: o campo muda sem nova ocorrência e sem avançar atualizado_em", async () => {

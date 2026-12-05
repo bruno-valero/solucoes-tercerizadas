@@ -1,10 +1,10 @@
 /** Limite de requisições das rotas /v2: cabeçalhos X-RateLimit-* e 429. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { subir } from "../apoio/ajuda.ts";
+import { PROTOCOLO_MANUAL, subir } from "../apoio/ajuda.ts";
 
 describe("limite de requisições", async () => {
-  const c = await subir({ limiteRequisicoes: { max: 5, janelaMs: 2000 } });
+  const c = await subir({ ...PROTOCOLO_MANUAL, limiteRequisicoes: { max: 5, janelaMs: 2000 } });
   const { token } = await c.entrar();
 
   it("rotas /v2 enviam Limit, Remaining e Reset; remaining decresce", async () => {
