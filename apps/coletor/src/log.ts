@@ -31,8 +31,10 @@ export function criarLog(saida: (linha: string) => void = (l) => console.log(l))
     saida(`${carimbo(new Date())} [${componente}] ${texto}`);
   }) as Log;
   log.proteger = (segredo, fixo = false) => {
-    if (!segredo || segredo.length < 4) return;
+    if (!segredo) return;
+    // A senha configurada é redigida qualquer que seja o tamanho; os rotativos (token, cookie) são longos.
     if (fixo) fixos.add(segredo);
+    else if (segredo.length < 4) return;
     else {
       rotativos.push(segredo);
       if (rotativos.length > MAX_ROTATIVOS) rotativos.shift();

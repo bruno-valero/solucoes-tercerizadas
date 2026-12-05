@@ -6,10 +6,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ErroPortal } from "../src/erros.ts";
-import { espera429, extrairCookie } from "../src/http.ts";
-import { Limitador } from "../src/limitador.ts";
+import { espera429, extrairCookie, MAX_RETRY_AFTER_MS } from "../src/http.ts";
+import { Limitador, segundosAteReset } from "../src/limitador.ts";
 import { criarLogMemoria } from "../src/log.ts";
-import { criarAmbiente, PULAR, type Ambiente, type Pecas } from "./apoio.ts";
+import { criarAmbiente, PULAR, servidorStub, type Ambiente, type Pecas } from "./apoio.ts";
 
 const LISTA = "/v2/entregas?por_pagina=5";
 
@@ -45,6 +45,16 @@ describe("unidades sem rede", () => {
     const c = espera429(h({}), 3, 1000);
     assert.match(c.fonte, /^backoff/);
     assert.ok(c.ms >= 2000 && c.ms <= 4000, String(c.ms)); // 3ª: 4 s com jitter (metade fixa)
+  });
+
+  it("tetos: Retry-After 1 h, X-RateLimit-Reset 60 s, ritmo 10 req/s", () => {
+    const a = espera429(new Headers({ "retry-after": "7200" }), 1, 1000);
+    assert.equal(a.limitado, true);
+    assert.ok(a.ms <= MAX_RETRY_AFTER_MS + 250 && a.ms >= MAX_RETRY_AFTER_MS);
+    assert.equal(segundosAteReset("86400"), 60);
+    const l = new Limitador(criarLogMemoria());
+    l.observar(new Headers({ "x-ratelimit-limit": "1000", "x-ratelimit-remaining": "999", "x-ratelimit-reset": "1" }));
+    assert.equal(l.ritmo, 10, "teto absoluto, mesmo com 500 req/s permitidas pela metade do limite");
   });
 
   it("limitador: ritmo = 50% do limite lido; muda quando o limite muda; pausa com Remaining baixo", () => {
@@ -198,16 +208,69 @@ describe("cliente HTTP contra o portal falso", { skip: PULAR }, () => {
     }
   });
 
-  it("identifica-se com X-RC-Client e User-Agent próprio; nada de segredo no log", async () => {
+  it("identifica-se com X-RC-Client e User-Agent próprio (cabeçalhos conferidos no servidor); nada de segredo no log", async () => {
     const amb = await criarAmbiente();
+    const stub = await servidorStub(() => ({ status: 200, corpo: { itens: [], pagina: 1, por_pagina: 5, total: 0, total_paginas: 0 } }));
     try {
-      const p = amb.montar();
-      const token = await p.sessao.token();
-      await lista(p);
+      const p = amb.montar({ baseUrl: stub.url });
+      await p.cliente.requisitar({ rota: "lista", metodo: "GET", caminho: "/v2/entregas?pagina=1", token: "tok-123" });
+      const [pedido] = stub.pedidos;
+      assert.equal(pedido!.caminho, "/api/_/v2/entregas?pagina=1");
+      assert.equal(pedido!.cabecalhos["x-rc-client"], "portal-web/3.4.1");
+      assert.equal(pedido!.cabecalhos["user-agent"], "rotacerta-sync/0.1");
+      assert.equal(pedido!.cabecalhos.authorization, "Bearer tok-123");
+
+      // Contra o falso: nenhum segredo (token, cookie, senha, envio_link) chega ao log.
+      const q = amb.montar();
+      const token = await q.sessao.token();
+      await q.portal.estadoConta();
       const [s] = await amb.banco.sql<{ cookie_rt: string }[]>`select cookie_rt from sessao_portal`;
       const todo = amb.log.linhas.join("\n");
       for (const segredo of [token, s!.cookie_rt, "demo123", "envio-demo"]) assert.ok(!todo.includes(segredo), "segredo no log");
     } finally {
+      await stub.fechar();
+      await amb.fechar();
+    }
+  });
+
+  it("a pausa do 429 vale para a requisição seguinte, mesmo concorrente (aplicada antes de liberar a fila)", async () => {
+    const amb = await criarAmbiente();
+    let primeira = true;
+    const chegadas: number[] = [];
+    const stub = await servidorStub(() => {
+      chegadas.push(Date.now());
+      if (primeira) {
+        primeira = false;
+        return { status: 429, corpo: { erro: "limite_requisicoes" }, cabecalhos: { "Retry-After": "1" } };
+      }
+      return { status: 200, corpo: {} };
+    });
+    try {
+      const p = amb.montar({ baseUrl: stub.url });
+      const pedir = () => p.cliente.requisitar({ rota: "lista", metodo: "GET", caminho: "/v2/entregas" });
+      await Promise.all([pedir(), pedir()]);
+      assert.equal(chegadas.length, 3);
+      assert.ok(chegadas[1]! - chegadas[0]! >= 950, `a 2ª requisição esperou a pausa (${chegadas[1]! - chegadas[0]!} ms)`);
+    } finally {
+      await stub.fechar();
+      await amb.fechar();
+    }
+  });
+
+  it("saúde: 401 e 403 não contam como ok; 3xx conta como falha", async () => {
+    const amb = await criarAmbiente();
+    const respostas = [{ status: 401, corpo: { erro: "token_expirado" } }, { status: 302, corpo: "" }];
+    const stub = await servidorStub(() => respostas.shift() ?? { status: 200, corpo: {} });
+    try {
+      const p = amb.montar({ baseUrl: stub.url });
+      await p.cliente.requisitar({ rota: "detalhe", metodo: "GET", caminho: "/v2/entregas/X" });
+      assert.equal((await saude(amb, "detalhe")).estado, "desconhecido", "401 não mexe na saúde");
+      await p.cliente.requisitar({ rota: "detalhe", metodo: "GET", caminho: "/v2/entregas/X" });
+      assert.equal((await saude(amb, "detalhe")).estado, "falhando", "3xx é falha");
+      await p.cliente.requisitar({ rota: "detalhe", metodo: "GET", caminho: "/v2/entregas/X" });
+      assert.equal((await saude(amb, "detalhe")).estado, "ok");
+    } finally {
+      await stub.fechar();
       await amb.fechar();
     }
   });

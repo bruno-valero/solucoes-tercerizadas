@@ -4,6 +4,7 @@
  *   RC_LOGIN, RC_SENHA credenciais do portal
  *   DATABASE_URL      Postgres
  *   TIMEOUT_MS        prazo de cada requisição (padrão 15000)
+ *   TIMEOUT_AUTH_MS   prazo do login e da renovação (padrão 30000)
  *   LOGINS_POR_HORA   orçamento de logins (padrão 5)
  */
 
@@ -12,22 +13,21 @@ export interface Config {
   portalUrl: string | null;
   login: string;
   senha: string;
-  /** `false` se login ou senha estiverem vazios, só com espaços ou só com aspas. */
+  /** `false` se login ou senha estiverem vazios ou só com espaços. */
   credenciaisPreenchidas: boolean;
   timeoutMs: number;
+  /** Prazo das rotas `/auth/*` (login e renovação): maior, para não perder um cookie trocado. */
+  timeoutAuthMs: number;
   loginsPorHora: number;
 }
 
 /**
- * Vazio, só espaços ou só aspas (`""`, `''`) contam como "não preenchido", como no alvo
- * `make credenciais`: um login com credencial vazia gastaria o limite de login do portal.
+ * A normalização das credenciais é só `trim`, a mesma para checar e para enviar (o Compose e o
+ * `node --env-file` já tiram as aspas do `.env`). Vazio ou só espaços = "não preenchido": um login
+ * com credencial vazia gastaria o limite de login do portal.
  */
-export function credencialVazia(valor: string | undefined): boolean {
-  let v = (valor ?? "").trim();
-  const aspas = v.match(/^(['"])(.*)\1$/s);
-  if (aspas) v = (aspas[2] as string).trim();
-  return v === "";
-}
+export const normalizarCredencial = (valor: string | undefined): string => (valor ?? "").trim();
+export const credencialVazia = (valor: string | undefined): boolean => normalizarCredencial(valor) === "";
 
 /** `https://Host/x/` → `https://host/x`. `null` se não for http(s). */
 export function normalizarUrl(valor: string | undefined): string | null {
@@ -47,14 +47,15 @@ function numero(valor: string | undefined, padrao: number): number {
 }
 
 export function lerConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const login = (env.RC_LOGIN ?? "").trim();
-  const senha = env.RC_SENHA ?? "";
+  const login = normalizarCredencial(env.RC_LOGIN);
+  const senha = normalizarCredencial(env.RC_SENHA);
   return {
     portalUrl: normalizarUrl(env.PORTAL_URL),
     login,
     senha,
-    credenciaisPreenchidas: !credencialVazia(env.RC_LOGIN) && !credencialVazia(env.RC_SENHA),
+    credenciaisPreenchidas: login !== "" && senha !== "",
     timeoutMs: numero(env.TIMEOUT_MS, 15_000),
+    timeoutAuthMs: numero(env.TIMEOUT_AUTH_MS, 30_000),
     loginsPorHora: numero(env.LOGINS_POR_HORA, 5),
   };
 }

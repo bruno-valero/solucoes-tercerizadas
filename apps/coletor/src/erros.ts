@@ -14,6 +14,7 @@ export type TipoFalha =
   | "envelope" //      JSON válido fora do contrato (Zod)
   | "limite" //        429 seguidos demais
   | "sessao" //        401 mesmo depois de renovar
+  | "sem_resposta" //  login sem resposta da aplicação (rede, timeout, 5xx, HTML): não conta no orçamento
   | "http"; //         outro status inesperado
 
 /** Falha do portal (transitória ou de contrato): o laço espera com backoff e tenta de novo. */
@@ -22,7 +23,7 @@ export class ErroPortal extends Error {
   readonly tipo: TipoFalha;
   readonly status: number | undefined;
   constructor(rota: RotaSaude, tipo: TipoFalha, mensagem: string, status?: number) {
-    super(mensagem);
+    super(truncar(mensagem));
     this.name = "ErroPortal";
     this.rota = rota;
     this.tipo = tipo;
@@ -60,10 +61,34 @@ export class ErroCredenciais extends Error {
   }
 }
 
-/** Código `erro` do corpo JSON de uma resposta de erro, se houver. */
+/** Teto de qualquer texto vindo do portal antes de ir para o log ou o banco. */
+export const MAX_TEXTO_PORTAL = 300;
+
+/** Corta textos longos (corpos de erro, códigos, mensagens) para o log e o banco. */
+export function truncar(texto: string, max = MAX_TEXTO_PORTAL): string {
+  return texto.length <= max ? texto : `${texto.slice(0, max)}…`;
+}
+
+/** Código `erro` do corpo JSON de uma resposta de erro, se houver (truncado). */
 export function codigoErro(corpo: unknown): string | undefined {
   if (typeof corpo === "object" && corpo !== null && typeof (corpo as { erro?: unknown }).erro === "string") {
-    return (corpo as { erro: string }).erro;
+    return truncar((corpo as { erro: string }).erro, 100);
   }
   return undefined;
+}
+
+/** O processo está encerrando: nenhuma requisição nova; o laço só termina. */
+export class ErroEncerrando extends Error {
+  constructor() {
+    super("encerrando");
+    this.name = "ErroEncerrando";
+  }
+}
+
+/** A base pertence a outro portal ou conta: modo parado. */
+export class ErroIdentidade extends Error {
+  constructor(motivo: string) {
+    super(motivo);
+    this.name = "ErroIdentidade";
+  }
 }

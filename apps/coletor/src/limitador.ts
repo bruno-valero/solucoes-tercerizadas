@@ -2,19 +2,21 @@
  * Limitador global: TODA requisição ao portal passa por aqui.
  *
  * - Concorrência 1: uma requisição por vez (ordem de aplicação garantida, `Remaining` coerente).
- * - Balde de tokens de capacidade 1 (sem rajadas): no máximo `fracao` (50%) do limite que o
- *   portal anuncia. O limite e a janela são lidos dos cabeçalhos a cada resposta, porque o
+ * - Intervalo mínimo entre requisições, ajustado pelos cabeçalhos: no máximo `fracao` (50%) do
+ *   limite que o portal anuncia, e nunca mais que `ritmoMaximo` (10 req/s), sem rajadas. O limite e a janela são lidos dos cabeçalhos a cada resposta, porque o
  *   portal já mudou de 20 para 40 por janela durante a semana: nada fica fixo no código.
  *     limite  = X-RateLimit-Limit (o último visto)
  *     janela  ≈ maior X-RateLimit-Reset recente (segundos até a janela reiniciar; logo depois do
  *               reinício ele vale a janela inteira). Se o valor parecer uma data Unix, é convertido.
- *     ritmo   = fracao × limite / janela   →   intervalo entre requisições = 1 / ritmo
+ *     ritmo   = min(10, fracao × limite / janela)   →   intervalo entre requisições = 1 / ritmo
+ *     (o `Reset` lido tem teto de 60 s: um valor absurdo não trava o coletor)
  * - Antes de conhecer os cabeçalhos (as rotas /auth e /conta não os mandam), usa um ritmo
  *   inicial conservador.
  * - Se `Remaining` ficar baixo (outro cliente, como o navegador da equipe, gastando a mesma
  *   cota), pausa até o `Reset`.
  * - `pausar` (usado no 429) segura TODAS as requisições, não só a que levou o 429.
  */
+import { ErroEncerrando } from "./erros.ts";
 import type { Log } from "./log.ts";
 import { dormir, duracao } from "./tempo.ts";
 
@@ -25,13 +27,22 @@ export interface OpcoesLimitador {
   ritmoInicial?: number;
   /** Quantos `Reset` recentes entram na estimativa da janela. Padrão 20. */
   amostrasJanela?: number;
+  /** Teto absoluto do ritmo, em requisições por segundo, qualquer que seja o limite anunciado. Padrão 10. */
+  ritmoMaximo?: number;
+  /** Encerramento: as esperas terminam e nenhuma requisição nova começa. */
+  sinal?: AbortSignal;
 }
+
+/** Teto do `X-RateLimit-Reset` lido (segundos): um valor absurdo não pode travar o coletor. */
+export const MAX_RESET_S = 60;
 
 export class Limitador {
   readonly #log: Log;
   readonly #fracao: number;
   readonly #ritmoInicial: number;
   readonly #amostras: number;
+  readonly #ritmoMaximo: number;
+  readonly #sinal: AbortSignal | undefined;
   #fila: Promise<void> = Promise.resolve();
   #proximoEm = 0;
   #pausaAte = 0;
@@ -47,12 +58,14 @@ export class Limitador {
     this.#fracao = opcoes.fracao ?? 0.5;
     this.#ritmoInicial = opcoes.ritmoInicial ?? 2;
     this.#amostras = opcoes.amostrasJanela ?? 20;
+    this.#ritmoMaximo = opcoes.ritmoMaximo ?? 10;
+    this.#sinal = opcoes.sinal;
   }
 
   /** Requisições por segundo permitidas agora. */
   get ritmo(): number {
-    if (this.limite === null || this.janelaS === null) return this.#ritmoInicial;
-    return (this.#fracao * this.limite) / this.janelaS;
+    if (this.limite === null || this.janelaS === null) return Math.min(this.#ritmoInicial, this.#ritmoMaximo);
+    return Math.min(this.#ritmoMaximo, (this.#fracao * this.limite) / this.janelaS);
   }
 
   /** Intervalo mínimo entre o início de duas requisições, em ms. */
@@ -69,9 +82,10 @@ export class Limitador {
     try {
       // Laço: uma pausa pode ser estendida enquanto se espera.
       for (;;) {
+        if (this.#sinal?.aborted) throw new ErroEncerrando();
         const espera = Math.max(this.#proximoEm, this.#pausaAte) - Date.now();
         if (espera <= 0) break;
-        await dormir(espera);
+        await dormir(espera, this.#sinal);
       }
       const inicio = Date.now();
       try {
@@ -125,9 +139,9 @@ function inteiro(texto: string | null): number | null {
   return Number(texto);
 }
 
-/** `X-RateLimit-Reset` em segundos até o reinício. Aceita também data Unix (segundos). */
+/** `X-RateLimit-Reset` em segundos até o reinício, com teto de 60 s. Aceita também data Unix (segundos). */
 export function segundosAteReset(texto: string | null): number | null {
   const n = inteiro(texto);
   if (n === null) return null;
-  return n > 1e9 ? Math.max(0, n - Date.now() / 1000) : n;
+  return Math.min(MAX_RESET_S, n > 1e9 ? Math.max(0, n - Date.now() / 1000) : n);
 }
