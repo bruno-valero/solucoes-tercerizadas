@@ -50,7 +50,8 @@ export const STATUS_EM_TRANSITO = [
 
 /**
  * Tipos de ocorrência conhecidos. NÃO estão no bundle (a tela só exibe `descricao`);
- * todos foram observados em respostas reais. Podem existir outros: trate como lista aberta.
+ * todos foram observados em respostas reais (amostras de 04/12 ou base sincronizada em 05/12).
+ * Podem existir outros: trate como lista aberta.
  */
 export const TIPOS_OCORRENCIA_CONHECIDOS = [
   "entrega_registrada",
@@ -63,6 +64,10 @@ export const TIPOS_OCORRENCIA_CONHECIDOS = [
   "avaria",
   "devolucao",
   "cancelamento",
+  // Observados na base real sincronizada em 05/12 (fora das amostras de amostras-api/); o status que
+  // o portal dá quando um deles é a última ocorrência ainda não foi observado (docs/modelo/estados.md).
+  "destinatario_ausente",
+  "endereco_nao_localizado",
 ] as const;
 export type TipoOcorrenciaConhecido = (typeof TIPOS_OCORRENCIA_CONHECIDOS)[number];
 

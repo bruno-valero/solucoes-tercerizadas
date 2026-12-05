@@ -28,7 +28,7 @@ stateDiagram-v2
     cancelada --> [*]
 ```
 
-`problema_na_entrega` é um nome provisório do diagrama, não um status do portal: nenhuma entrega estava parada depois de `destinatario_ausente` ou `endereco_nao_localizado` no momento da leitura, então o status que o portal dá a elas é **não observado**. Duas leituras plausíveis: `ocorrencia` (como `atraso_transferencia` e `avaria`, que levam aos mesmos destinos) ou continuar `em_rota_entrega` (a tentativa falhou, mas a carga segue na rota; o rótulo do portal para esse status é "Saiu para entrega").
+`problema_na_entrega` é um nome provisório do diagrama, não um status do portal: nenhuma entrega estava parada depois de `destinatario_ausente` ou `endereco_nao_localizado` no momento da leitura, então o status que o portal dá a elas é **não observado**. Três leituras plausíveis, que a base não distingue: `ocorrencia` (como `atraso_transferencia` e `avaria`, que levam aos mesmos destinos); continuar `em_rota_entrega` (a tentativa falhou, mas a carga segue na rota; o rótulo do portal para esse status é "Saiu para entrega"); ou um status que ainda não conhecemos. O portal falso não gera esses tipos de propósito, para a hipótese não virar gabarito de teste.
 
 As setas **saindo do status `ocorrencia`** são inferidas por composição: a base mostra a sequência de tipos (`atraso_transferencia`/`avaria` → `nova_tentativa`/`devolucao`), e o status `ocorrencia` para esses tipos vem das amostras de 04/12 (nenhuma entrega estava nesse status em 05/12).
 
