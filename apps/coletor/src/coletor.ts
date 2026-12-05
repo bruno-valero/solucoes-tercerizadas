@@ -1,6 +1,7 @@
 /**
- * Laço principal do coletor (entrega 6a): guardas → sessão → conta → laço que mantém a sessão
- * viva e acompanha o estado da conta. A fase A e o incremental entram na 6b, dentro do ciclo.
+ * Laço principal do coletor: guardas → sessão → conta → laço de trabalho. Cada volta do laço faz
+ * UMA unidade de trabalho do `Sincronizador` (página da carga, ciclo do incremental ou um detalhe),
+ * em série: modo `carga` durante a fase A, `operando` depois.
  *
  * O processo NUNCA sai por causa do portal: falha transitória → backoff; conta fechada → espera;
  * credenciais recusadas ou identidade errada → parado (vivo, sem requisições, com o motivo, e SEM
@@ -19,11 +20,13 @@ import { Limitador, type OpcoesLimitador } from "./limitador.ts";
 import type { Log } from "./log.ts";
 import { Portal, type EstadoConta } from "./portal.ts";
 import { Sessao, type OpcoesSessao } from "./sessao.ts";
+import { Sincronizador, type OpcoesSincronizador } from "./sincronizador.ts";
+import { VigiaPortal, type OpcoesVigia } from "./mudanca.ts";
 import { Telemetria, type OpcoesTelemetria } from "./telemetria.ts";
 import { backoff, dormir, duracao, hora } from "./tempo.ts";
 
 export interface Intervalos {
-  /** Entre ciclos no modo normal (renovação proativa; na 6b, o incremental). Padrão 15 s. */
+  /** Espera máxima sem trabalho (também o prazo para atender um pedido da interface). Padrão 1 s. */
   cicloMs: number;
   /** Entre consultas a /conta/estado no modo normal. Padrão 60 s. */
   contaMs: number;
@@ -48,9 +51,11 @@ export interface OpcoesColetor {
   limitador?: Omit<OpcoesLimitador, "sinal">;
   sessao?: Partial<Omit<OpcoesSessao, "login" | "senha" | "antesDeAutenticar" | "aoAutenticar">>;
   telemetria?: OpcoesTelemetria;
+  sincronizador?: OpcoesSincronizador;
+  vigia?: OpcoesVigia;
 }
 
-const PADRAO: Intervalos = { cicloMs: 15_000, contaMs: 60_000, esperaMs: 60_000, lockMs: 5_000, erroBaseMs: 2_000, erroTetoMs: 60_000 };
+const PADRAO: Intervalos = { cicloMs: 1_000, contaMs: 60_000, esperaMs: 60_000, lockMs: 5_000, erroBaseMs: 2_000, erroTetoMs: 60_000 };
 
 /** Motivo legível do modo de espera para cada recusa da conta. */
 export function motivoConta(codigo: string): string {
@@ -78,7 +83,10 @@ function erroDeConfiguracao(config: Config): string | null {
 export async function executarColetor(o: OpcoesColetor): Promise<void> {
   const { sql, config, log, sinal, conexaoLock } = o;
   const iv: Intervalos = { ...PADRAO, ...o.intervalos };
-  log("coletor", `iniciando (portal ${config.portalUrl ?? "não configurado"})`);
+  log(
+    "coletor",
+    `iniciando (portal ${config.portalUrl ?? "não configurado"}; rotas de dados em ${config.prefixoDados}; X-RC-Client ${config.clientePortal})`,
+  );
   const estado = new EstadoColetor(sql, log);
 
   // --- 1. configuração, ANTES do lock --------------------------------------------------------
@@ -122,8 +130,10 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
 
     // --- montagem --------------------------------------------------------------------------
     const limitador = new Limitador(log, { ...o.limitador, sinal });
+    const vigia = new VigiaPortal(sql, log, o.vigia);
+    await vigia.carregar();
     const cliente = new ClientePortal(
-      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, ...o.http, sinal },
+      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, cliente: config.clientePortal, vigia, ...o.http, sinal },
       log,
       telemetria,
       limitador,
@@ -161,8 +171,19 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       antesDeAutenticar: garantirLock,
       aoAutenticar: gravarIdentidade,
     });
-    const portal = new Portal(cliente, sessao, log, telemetria);
+    const portal = new Portal(cliente, sessao, log, telemetria, vigia);
     await sessao.carregar();
+    const sinc = new Sincronizador(sql, portal, log, () => estado.definirModo("operando", null), {
+      modo: config.modo,
+      ritmo: config.ritmoIncremental,
+      prefixoDados: config.prefixoDados,
+      vigia,
+      margemMs: config.margemIncrementalMs,
+      ociosoMaxMs: iv.cicloMs,
+      ...o.sincronizador,
+    });
+    await sinc.carregar();
+    const trabalhando = () => estado.modo === "carga" || estado.modo === "operando";
 
     let proximaConta = 0;
     let falhasSeguidas = 0;
@@ -171,9 +192,9 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       await estado.gravarConta(c.gravavel);
       if (c.encerrado) return estado.definirModo("espera", motivoConta("encerrado"));
       if (!c.liberado) return estado.definirModo("espera", motivoConta("nao_liberado"));
-      if (estado.modo !== "operando") {
+      if (!trabalhando()) {
         if (estado.modo === "espera") log("conta", "conta liberada de novo: retomando");
-        await estado.definirModo("operando", null);
+        await estado.definirModo(sinc.emCarga ? "carga" : "operando", null);
       }
     };
 
@@ -204,15 +225,16 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       let pausa = estado.modo === "espera" ? iv.esperaMs : iv.cicloMs;
       try {
         await garantirLock();
-        if (estado.modo !== "operando" || Date.now() >= proximaConta) {
+        if (!trabalhando() || Date.now() >= proximaConta) {
           const conta = await portal.estadoConta();
           proximaConta = Date.now() + iv.contaMs;
           await gravarIdentidade(); // sessão reaproveitada sem login nem renovação
           await aplicarConta(conta);
+          if (trabalhando()) pausa = 0;
         } else {
           await sessao.garantir();
+          pausa = await sinc.passo();
         }
-        // Aqui entram, na 6b, a fase A e o incremental (só no modo operando).
         falhasSeguidas = 0;
       } catch (e) {
         if (e instanceof ErroCredenciais) {

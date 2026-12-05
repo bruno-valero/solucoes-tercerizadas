@@ -1,6 +1,6 @@
 # Coletor
 
-Sincroniza as entregas do portal RotaCerta para o Postgres. Estado: **entrega 6a** (guardas, cliente HTTP, limitador, sessão, conta e modo de espera), com as correções da revisão. A fase A e o incremental entram na 6b. As decisões e os motivos estão em [`docs/plano/sincronizacao.md`](../../docs/plano/sincronizacao.md); o que se sabe do portal, em [`docs/plano/portal.md`](../../docs/plano/portal.md).
+Sincroniza as entregas do portal RotaCerta para o Postgres: guardas, cliente HTTP, limitador, sessão e conta (6a); gravação, carga inicial, fila de detalhes e incremental (6b); testes de cenário (etapa 7). A reconciliação é a etapa 9. As decisões e os motivos estão em [`docs/plano/sincronizacao.md`](../../docs/plano/sincronizacao.md); o que se sabe do portal, em [`docs/plano/portal.md`](../../docs/plano/portal.md).
 
 ## Rodar
 
@@ -16,6 +16,11 @@ Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SE
 
 | Módulo | Papel |
 |---|---|
+| `sincronizador.ts` | Escalonador serial e o trabalho: fase A, fila de detalhes (fase B), incremental, logs de progresso |
+| `repositorio.ts` | Upsert da lista e gravação do detalhe (histórico por inteiro), validação campo a campo, alertas de fidelidade |
+| `politica-incremental.ts` | Intervalo do próximo ciclo do incremental (função pura, testada sozinha) |
+| `mudanca.ts` | Detecção de mudança técnica no portal (sinais estruturais, persistência, alertas) |
+| `fila.ts` | `fila_detalhes`: dedupe, LEAST, versão, backoff por item, `esgotada` |
 | `principal.ts` | Ponto de entrada: config, banco, sinais (encerramento gracioso), reinicia o laço se a partida falhar |
 | `coletor.ts` | Laço: configuração → lock → identidade → sessão → conta → ciclo; decide o modo diante de cada erro |
 | `guardas.ts` | Advisory lock `727_002` numa conexão dedicada (pool de 1); identidade do portal (URL e login) |
@@ -34,11 +39,26 @@ Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SE
 | Modo | Quando | Requisições |
 |---|---|---|
 | `iniciando` | partida, guardas aprovadas | sessão e conta |
-| `operando` | conta liberada | renovação proativa; `/conta/estado` a cada 60 s (6b: fase A e incremental) |
+| `carga` | conta liberada, fase A em andamento | lista por `-criado_em`, incremental e detalhes urgentes |
+| `operando` | fase A concluída | incremental, fila de detalhes; `/conta/estado` a cada 60 s |
 | `espera` | `liberado=false`, `encerrado=true`, login recusado pela conta, login adiado | `/conta/estado` a cada 60 s com a sessão existente; login só fora do adiamento |
 | `parado` | credenciais vazias ou recusadas, `PORTAL_URL` inválida, base de outro portal | nenhuma; processo vivo, **sem o lock**, motivo no banco e no log |
 
 O processo nunca sai por causa do portal: sair faria o Compose reiniciá-lo em laço, gastando logins. A configuração é checada antes do lock, e o modo `parado` solta o lock: um coletor mal configurado nunca bloqueia o correto.
+
+## Sincronização
+
+O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4).
+
+**Ritmo do incremental** (política pura `proximoIntervalo`, em `politica-incremental.ts`): ~30 s em repouso; ~10 s se `atividade_interface.ativa_em` (gravado pela API) tem menos de 30 s ou se houve mudança nos últimos 2 min; **nunca menos de 10 s**; jitter só para cima (até +20%); `MODO_COLETOR=repouso` dobra. Variáveis: `INCREMENTAL_REPOUSO_S`, `INCREMENTAL_ATIVO_S`, `INCREMENTAL_MINIMO_S`, `INTERFACE_ATIVA_JANELA_S`, `MUDANCA_RECENTE_JANELA_S`, `INCREMENTAL_JITTER`. O vencimento é recalculado a cada passo: a interface abrindo no meio de uma espera de 30 s antecipa o ciclo.
+
+**Mudança técnica no portal** (`mudanca.ts`): `400 cliente_nao_suportado`, `404 {"detail": "Not Found"}` numa rota de dados que já respondeu, 200 sem `itens`/`total`, ou a maioria dos itens de uma página com o mesmo campo fora do contrato. Três sinais seguidos em ≥ 1 min, com outra rota saudável (exceto `cliente_nao_suportado`), abrem o alerta `mudanca_no_portal:<rota>` e um log explícito; a rota voltando ao normal o resolve. `Deprecation`/`Sunset` → `portal_descontinuacao`. Indisponibilidade (rede, timeout, 5xx, 503, 429) nunca é sinal. Prefixo dos dados e `X-RC-Client` vêm de `PORTAL_PREFIXO_DADOS` (`/v2`) e `PORTAL_CLIENTE` e aparecem no log de partida.
+
+- **Fase A:** `ordenar=-criado_em`, `por_pagina` devolvido, offset persistido (o reinício retoma dele), `visto_varredura` em cada entrega. Ao fim, **autoverificação**: códigos distintos vistos ≥ `total`; faltando, uma passada complementar; ainda faltando, alerta (a reconciliação completa).
+- **Fila (fase B):** não finais na prioridade 2, finais na 3, mais recentes primeiro. 404 = candidata a ausente (decisão da reconciliação). Falha do portal inteiro adia sem gastar tentativa; falha do item conta (6 tentativas → `esgotada`).
+- **Incremental:** `ordenar=-atualizado_em&atualizado_desde=marca − margem` (`MARGEM_INCREMENTAL_S`, padrão 300); a marca começa no relógio do portal no início da carga e avança para o maior `atualizado_em` visto, **limitada pelo `Date` do portal**.
+- **Gravação:** o bruto vem da lista; `sincronizado_em` só anda com mudança visível; regressão de `atualizado_em` é confirmada pelo detalhe antes de aplicar (o portal vence, com alerta).
+- **Não pega (etapa 9):** mudança sem avanço de `atualizado_em` e ocorrência retroativa além da margem.
 
 ## Limitador
 
@@ -66,7 +86,7 @@ O login é classificado pelo **código** antes do status (o status do real é hi
 
 ## Testes
 
-`apps/coletor/test/` roda contra o portal falso in-process, um servidor mínimo (`servidorStub`, para respostas que o falso não produz) e um Postgres de teste (`DATABASE_URL_TESTE`; cada teste ganha um banco próprio, cópia de um modelo migrado). Sem a variável, os testes com banco são pulados. Integração do schema: `packages/banco/test/`.
+`apps/coletor/test/` roda contra o portal falso in-process (`cenarios.test.ts`: etapa 7, critério I11), um servidor mínimo (`servidorStub`, para respostas que o falso não produz) e um Postgres de teste (`DATABASE_URL_TESTE`; cada teste ganha um banco próprio, cópia de um modelo migrado). Sem a variável, os testes com banco são pulados. Integração do schema: `packages/banco/test/`.
 
 ```bash
 docker run -d --name rc-coletor-pg -p 127.0.0.1:5546:5432 -e POSTGRES_USER=rotacerta \

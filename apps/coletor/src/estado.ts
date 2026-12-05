@@ -8,6 +8,11 @@
 import type { Conexao } from "@rotacerta/banco";
 import type { Log } from "./log.ts";
 
+/** Uma transação do postgres.js (o callback de `sql.begin`). */
+export type Transacao = Parameters<Extract<Parameters<Conexao["begin"]>[1], (...a: never[]) => unknown>>[0];
+/** A conexão ou uma transação: o que as gravações aceitam. */
+export type Sql = Conexao | Transacao;
+
 export type Modo = "iniciando" | "carga" | "operando" | "espera" | "parado";
 
 export class EstadoColetor {
@@ -44,7 +49,7 @@ export class EstadoColetor {
  * ou de protocolo que a interface mostra; não são log.
  */
 export async function registrarAlerta(
-  sql: Conexao,
+  sql: Sql,
   chave: string,
   tipo: string,
   detalhes: Record<string, unknown> = {},
