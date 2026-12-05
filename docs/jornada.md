@@ -280,3 +280,18 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
      - origem marcada em cada afirmação sobre o portal, com as incertezas no registro;
      - conferência de linhas e links depois de cada mudança.
    - **Por quê:** o `CLAUDE.md` é carregado em toda sessão. O que está nele é seguido sempre, por qualquer agente, sem depender de alguém lembrar.
+
+## 18. Início das frentes do coletor e da interface; revisão a cada entrega
+
+- **Decisão do candidato:** executar as duas frentes em paralelo, cada uma num agente isolado: o núcleo do coletor (Opus, esforço alto, em duas entregas) e a API com a interface (Sonnet, esforço alto).
+- **Ideia do candidato:** ao fim de **cada entrega**, lançar os três revisores (Haiku × Sonnet × Opus), como nos pontos de controle anteriores, e não só ao fim de cada ponto de controle.
+- **Análise da IA:** a ideia faz sentido, com dois ajustes.
+  - **Revisar a primeira entrega do coletor** (banco, guardas, cliente HTTP, limitador, sessão) é o ganho maior. É a fundação: um erro na rotação do cookie ou no limitador gasta logins ou provoca 429 diante da equipe, e corrigir enquanto o agente ainda tem o contexto, antes que a segunda entrega se apoie nisso, é mais barato.
+  - **Ajuste 1:** a segunda entrega do coletor inclui os testes de cenário (etapa 7). Assim os revisores avaliam o código **junto com a evidência** de que ele funciona sob falhas.
+  - **Ajuste 2:** a segunda rodada de revisão, depois das correções, só acontece quando a primeira encontra problemas importantes. No ponto de controle 1, a segunda rodada só confirmou ajustes pequenos, e cada rodada custa cerca de 500 mil tokens.
+  - **Resultado:** três revisões, uma por entrega:
+    1. coletor, parte 1;
+    2. coletor, parte 2, com os cenários (o antigo ponto de controle 2);
+    3. API e interface (o antigo ponto de controle 3).
+
+    Os revisores recebem o que já foi verificado no Docker, para não repetirem o engano do ponto de controle 1 ("o schema nunca rodou").
