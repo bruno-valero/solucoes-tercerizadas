@@ -302,3 +302,36 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
     - parar os próprios processos e containers ociosos, sem mexer nos dos outros;
     - todo prompt de agente que envolva testes inclui a regra, e o agente informa os picos observados.
   - **Por quê:** quando a ideia chegou, a carga estava em 13,7, porque um build Docker coincidiu com os testes do agente do coletor. A regra foi repassada a esse agente na hora, e o banco da frente da interface, já ociosa, foi parado.
+
+## 19. Entrega da interface, revisão e decisões que vieram dela
+
+- **Entrega da etapa 10** (Sonnet, esforço alto, cerca de 19 min):
+  - API com lista, detalhe, pedido de histórico, status e sincronização;
+  - interface com lista, detalhe e página "Sincronização";
+  - um script de dados de desenvolvimento.
+
+  **Verificação:** 29 testes de API com banco e verificação no Chrome headless feitas pelo agente; na integração, a IA verificou a imagem Docker, que o agente não tinha testado. **Ficaram sem verificação:** tema claro, celular e API fora do ar.
+- **Revisão (Haiku × Sonnet × Opus, esforço médio):** veredito unânime de seguir após ajustes, sem bloqueador. As 9 decisões do agente foram aprovadas, com ressalvas.
+  - **Achados em comum:**
+    - destaque de linha que nunca some;
+    - a busca engole o espaço final;
+    - um alerta gravado num formato inesperado derruba a página "Sincronização";
+    - segredos em texto livre passariam para a tela;
+    - o pedido de atualização sem limite e aceito de qualquer site;
+    - contagens incoerentes.
+  - **Achado de contrato (Sonnet e Opus):** ninguém tinha definido quando o coletor atualiza `sincronizado_em`, a coluna em que a interface se baseia para destacar mudanças.
+  - **Divergência:** o Haiku queria que o pedido da interface furasse a espera de uma entrega cuja busca falhou; o Opus achava defensável manter a espera. **Decisão da IA:** manter a espera, porque insistir depois de o portal falhar seria comportamento de mau cliente, e mostrar na tela "nova tentativa às HH:MM:SS".
+- **Decisão do candidato: `sincronizado_em` muda só quando algo visível muda** (o hash da lista, o histórico ou os avisos). Uma releitura sem mudança atualiza só `visto_em`. Isso foi registrado no schema e em `docs/plano/sincronizacao.md` e vira teste do coletor na entrega 6b.
+- **Decisão do candidato: sem segunda rodada de revisão** para esta entrega. As correções são localizadas e testáveis, e a IA verifica o resultado.
+- **Achado da IA na integração:** os testes de banco da API exigiam um banco já migrado, enquanto os do coletor criam um banco temporário próprio. Com uma única `DATABASE_URL_TESTE`, 26 testes da API eram cancelados. A correção foi pedida ao agente da interface, junto com as da revisão.
+- **Pergunta do candidato: a interface segue DDD?**
+  - **Análise da IA:** não. Ela já separa parte do que o DDD separaria: o cliente HTTP (`api.ts`; nenhum componente chama `fetch`), as consultas e a navegação. Mas:
+    - está tudo numa pasta só;
+    - não há portas explícitas;
+    - as regras de domínio de exibição (rótulos, ordem e reconhecimento de status) estão misturadas com a formatação em `formato.ts`;
+    - há lógica de aplicação dentro dos componentes: a detecção de mudanças na lista e quando pedir o histórico no detalhe.
+  - **Decisão do candidato:** o ideal é DDD também no front, mas **não parar o plano para refatorar**, porque custaria tokens e tempo sem mudar o comportamento. A arquitetura alvo foi registrada em `docs/plano/interface.md`: camadas de domínio, aplicação, adaptadores e apresentação. Cada mudança nova no front já a segue e move o que tocar.
+- **O candidato notou que a revisão da entrega 6a não tinha sido lançada.** A IA estava ciente: ela integrava e verificava a 6a no Docker antes, para entregar aos revisores a lista do que já estava comprovado. Os três revisores foram lançados logo depois.
+- **Cuidado da IA antes de testar o coletor no Docker:** os projetos real e falso usam a mesma imagem. Reconstruí-la para a contingência faria o coletor do projeto real (que reinicia sozinho) rodar o código novo com as credenciais reais. Por isso o projeto real foi parado antes.
+
+  **No falso:** o coletor fez login, tratou o 429 com espera, perdeu a sessão e fez um novo login, entrou no modo de espera e retomou sozinho cerca de 75 s depois de a conta ser liberada.

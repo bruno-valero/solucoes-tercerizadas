@@ -54,7 +54,10 @@ CREATE TABLE entregas (
   visto_varredura      bigint,           -- id da última varredura completa em que apareceu
 
   -- Frescor e qualidade (feedback gradual na interface)
-  sincronizado_em      timestamptz NOT NULL DEFAULT now(), -- última gravação vinda do portal
+  -- Muda SÓ quando a gravação altera algo visível: hash_lista, histórico ou avisos
+  -- (historico_pendente, formato_inesperado, ausente_no_portal). Releitura sem mudança
+  -- atualiza só visto_em/visto_varredura. A interface destaca linhas por esta coluna.
+  sincronizado_em      timestamptz NOT NULL DEFAULT now(),
   historico_ate        timestamptz,      -- atualizado_em do detalhe aplicado
   historico_sincronizado_em timestamptz,
   -- Mantido pelo coletor: atualizado_em ≠ historico_ate OU a ultima_ocorrencia da lista
