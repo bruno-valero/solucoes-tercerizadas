@@ -209,6 +209,8 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
   - decisão de não perguntar à equipe e preparar o sistema para o pior caso.
 - `docs/modelo.md`: máquina de estados (Mermaid), invariantes I1…In (observada × hipótese), modelo de carga e o princípio de paginação.
 - `docs/dominio.md` (extra): DDD estratégico em 1 página.
+- `docs/plans/` (só se necessário): plano específico de uma etapa que precise de um, com nome ordenado (ex.: `06-coletor.md`), formando a linha do tempo dos planejamentos.
+- `README.md`: documento vivo desde o início, atualizado a cada etapa concluída.
 - Decisões: neste plano.
 
 Tudo deve ser revisado e entendido pelo candidato: na demo, ele precisa explicar com as próprias palavras. As revisões apontaram que mecanismos demais aumentam a superfície da defesa; por isso a Rev. 4 trocou percentuais adaptativos por um limitador único e unificou a paginação num só princípio.

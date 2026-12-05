@@ -85,3 +85,4 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
 
 - **Plano final:** Revisão 4, em `docs/plano.md`, com 14 etapas por dependência.
 - **Estratégia de execução:** a IA orquestra. Tarefas que dependem do contexto da conversa ou de credenciais ficam com ela; tarefas de código bem especificadas vão para agentes em worktrees isoladas, seguindo as regras de modelo.
+- **Ideia do candidato antes de executar:** criar já o **README como documento vivo**, para não reconstruir tudo no fim, e prever `docs/plans/` para planos por etapa, formando uma linha do tempo dos planejamentos, só se for necessário.
