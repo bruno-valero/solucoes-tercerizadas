@@ -86,3 +86,20 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
 - **Plano final:** Revisão 4, em `docs/plano.md`, com 14 etapas por dependência.
 - **Estratégia de execução:** a IA orquestra. Tarefas que dependem do contexto da conversa ou de credenciais ficam com ela; tarefas de código bem especificadas vão para agentes em worktrees isoladas, seguindo as regras de modelo.
 - **Ideia do candidato antes de executar:** criar já o **README como documento vivo**, para não reconstruir tudo no fim, e prever `docs/plans/` para planos por etapa, formando uma linha do tempo dos planejamentos, só se for necessário.
+- Repositório Git criado, com checagem de segredos antes do primeiro commit, e publicado como **privado** no GitHub do candidato.
+
+## 13. Lote de validação no portal real
+
+- **O portal recusou o cabeçalho próprio.** Seguindo a sugestão de um revisor, a IA tentou se identificar com `X-RC-Client: rotacerta-sync/0.1`. O portal respondeu `400 cliente_nao_suportado` até no login. Esse virou o primeiro achado: o cabeçalho do front-end é obrigatório, e a honestidade fica no `User-Agent`.
+- **Erro da IA:** o script parava só em 429 e 503 e **não parou em dois `500`**. Também não guardou o cookie rotacionado, o que custou **um login a mais**. Correção: parar em qualquer 5xx, retentar uma vez com espera e salvar o cookie a cada renovação.
+- **Diagnóstico com cuidado:** depois de 90 s de pausa, uma sonda de 4 requisições mostrou que **a renovação invalida o cookie anterior** e que **o 500 era intermitente**, uma instabilidade real como o manual avisa.
+- **Resultados:**
+  - ordenações decrescentes confirmadas;
+  - `atualizado_desde` é inclusivo e aceita vários formatos;
+  - `por_pagina` é **recortado em silêncio para 50**;
+  - um segundo login não derruba o primeiro;
+  - **o limite mudou de 20 para 40 por janela**, prova de que o portal evolui.
+- **Dados reais corrigiram os revisores:** a "aceleração" 20 → 138 → 402 por dia era o histórico gerado na criação da conta. O ritmo real foi de +27 entregas em ~2 h, e a estimativa para a demo caiu de 5–8 mil para ~2,5–3 mil.
+- **Regras novas do candidato:**
+  - a IA acompanha as decisões e **pergunta antes de gravar** na jornada e no plano (registrado no `CLAUDE.md`);
+  - resultados de investigação ganham um **relatório em Markdown**, não só JSON (`amostras-api/validacao/README.md`).

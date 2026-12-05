@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 4 — 2026-12-04 (Brasília). Incorpora seis revisões críticas independentes:
+Revisão 5 — 2026-12-04 (Brasília). Rev. 5: resultados do lote de validação incorporados. Incorpora seis revisões críticas independentes:
 - Rev. 1: Sonnet;
 - Rev. 2: Sonnet e Opus;
 - Rev. 3: Haiku, Sonnet e Opus.
@@ -18,29 +18,35 @@ Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do re
 3. Análise estática do bundle: rotas, chamadas de API, autenticação, erros, enums.
 4. Lote único de 12 requisições somente leitura, salvo em `amostras-api/` com segredos redigidos. Total até agora: ~23 requisições à API e ~8 a arquivos estáticos, nenhum 429.
 5. Schemas Zod de todas as rotas (`packages/contratos`), validados contra as amostras e com testes negativos.
+6. **Etapa 1:** repositório Git, com checagem de segredos, publicado como privado em `bruno-valero/rotacerta-sync`; README vivo; diário.
+7. **Etapa 2:** lote de validação concluído (ver relatório em `amostras-api/validacao/README.md`).
 
 ## O que se sabe do portal
 
-- **API:** JSON em `/api/_/...`. O front-end envia `X-RC-Client: portal-web/3.4.1`.
+- **API:** JSON em `/api/_/...`. **O cabeçalho `X-RC-Client: portal-web/3.4.1` é obrigatório:** com outro valor, até o login responde `400 cliente_nao_suportado` (validado).
 - **Sessão:**
-  - `POST /auth/sessao` devolve um JWT (~4 min) e o cookie HttpOnly `rc_rt` (8 h).
-  - `POST /auth/renovar` usa o cookie e **funciona com o token já expirado** (observado).
+  - `POST /auth/sessao` devolve um JWT (~3–4 min) e o cookie HttpOnly `rc_rt` (8 h).
+  - `POST /auth/renovar` usa o cookie e **funciona com o token já expirado** (observado). **A cada renovação o cookie é trocado e o anterior é invalidado** (`401 sessao_invalida`; validado).
   - Token vencido em rota autenticada devolve 401 `token_expirado`.
   - **O login tem limite próprio** (`limite_excedido`).
+  - **Um segundo login não derruba a sessão anterior** (validado).
 - **Dados:**
   - `GET /v2/entregas`, paginado por offset (`pagina`, `por_pagina`).
+  - **`por_pagina` é recortado em silêncio para 50** (validado): valem os valores devolvidos na resposta, não os pedidos.
   - Filtros: `status`, `uf_destino`, `busca`, `atualizado_desde`.
-  - `ordenar` aceita `-criado_em`, `-atualizado_em` e `atualizado_em`.
+  - **`atualizado_desde` é inclusivo** e aceita ISO com fuso, sem fuso (lido como −03:00), UTC e só minutos (validado).
+  - `ordenar` aceita `-criado_em`, `-atualizado_em` e `atualizado_em`. As **duas ordens decrescentes foram confirmadas** (validado).
   - A lista traz todos os campos escalares e a `ultima_ocorrencia`. O histórico completo só vem no detalhe.
 - **Conta:**
   - `GET /conta/estado` com `liberado=false` → ambiente em preparação; com `encerrado=true` → acesso terminou.
   - O login pode falhar com `acesso_expirado` ou `conta_nao_ativada`.
 - **Painel:** `GET /v2/painel/resumo` traz contagens por status e criadas por dia. Serve de auditor e de termômetro de crescimento.
 - **Limite:**
-  - `X-RateLimit-Limit: 20`, com reset de 3–5 s, nas rotas `/v2`.
+  - Cabeçalhos `X-RateLimit-*` nas rotas `/v2`. **O valor mudou durante a semana:** 20 por janela com reset de 3–5 s às 19:30; **40 com reset de 2 s** às 21:20. O limite é sempre lido dos cabeçalhos, nunca fixado no código.
   - 429 → "Muitas consultas em sequência".
   - 503 em HTML = manutenção.
-- **Volume crescendo e acelerando:** criadas por dia 20 → 138 (03/12) → 402 (04/12, dia parcial). Em 04/12 havia ~1.729 entregas; na demo podem ser **5–8 mil**. Isso dá ~5–8 mil requisições de detalhe, de 22 a 45 min no limite. É preciso medir de novo.
+  - **500 `erro_interno` intermitente** observado: duas falhas seguidas, e a mesma consulta funcionou 90 s depois.
+- **Volume:** 1.756 entregas às 21:20 de 04/12, **+27 em ~2 h**. O salto de criadas por dia (20 → 138 → 402) era o histórico gerado na criação da conta, não aceleração. Estimativa para a demo: **~2,5–3 mil entregas**, com o plano dimensionado com folga. A lista completa custa 36 páginas de 50.
 
 ### Fatos verificados nas amostras
 
@@ -58,19 +64,11 @@ Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do re
 
 Por isso há margem de sobreposição e reconciliação por conteúdo.
 
-### Lote de validação (~8–10 requisições espaçadas, somente leitura, script fechado que aborta em qualquer 4xx inesperado)
+### Lote de validação: concluído
 
-| Dúvida | Por que importa | Como |
-|---|---|---|
-| `ordenar=-atualizado_em` e `-criado_em` vêm de fato em ordem decrescente? Há empates? | Base dos dois algoritmos de paginação | 2 páginas pequenas de cada |
-| `atualizado_desde` filtra por `atualizado_em`? Formatos aceitos (com fuso, sem fuso, UTC, só minutos)? Inclusivo? | Otimização opcional do incremental (o algoritmo não depende disso) | 3–4 requisições com fronteira conhecida |
-| `por_pagina=100`: aceito, recortado ou erro? | Custo das varreduras: 50–80 páginas contra 250–400 | 1 requisição, comparando o `por_pagina` devolvido |
-| `X-RC-Client` com valor próprio (`rotacerta-sync/0.1`) é aceito? Se não for, qual é o erro? | Identificar-se honestamente | Valor próprio em todo o lote; se recusar, recuar para o valor do portal e documentar no README |
-| `/auth/renovar` troca o cookie `rc_rt`? | Se trocar e o coletor ignorar, a sessão quebra | Observar se vem `Set-Cookie`, sem registrar o valor |
-| Um segundo login derruba a sessão anterior? | Navegador aberto na demo pode expulsar o coletor | **Por último e uma única vez**: 1 login novo e teste da sessão antiga |
-| Taxa de criação atual | Dimensionar a carga da demo | 1 requisição a `painel/resumo` |
+Executado na etapa 2: 18 requisições, 2 logins, nenhum 429. Os resultados já estão incorporados acima. O relatório completo, com evidências e o que deu errado no caminho, está em [`amostras-api/validacao/README.md`](../amostras-api/validacao/README.md).
 
-**Fora do lote, observado passivamente na etapa 7, sem saturar o limite:**
+**Ainda pendente, a observar passivamente na etapa 8, sem saturar o limite:**
 - janela do limite (fixa ou deslizante, por token ou por conta);
 - formato real do 429;
 - "atraso de visibilidade" (`buscado_em − atualizado_em`);
@@ -105,7 +103,7 @@ Esse princípio corrige dois erros das revisões anteriores:
 
 | Decisão | Motivo |
 |---|---|
-| **Sessão persistida no Postgres**: `rc_rt` e JWT, nunca em log | Reinícios não gastam login |
+| **Sessão persistida no Postgres**: `rc_rt` e JWT, nunca em log. **O cookie novo é gravado a cada renovação**, na mesma operação | Reinícios não gastam login; a renovação invalida o cookie anterior, então perder o novo significa perder a sessão |
 | Renovação sob **lock**; login só se a renovação falhar; relogin com backoff respeitando `limite_excedido`; **contador e orçamento de logins** no log | O limite do login pode bloquear justamente na demo |
 | `/conta/estado` com `liberado=false`, `encerrado=true` ou login `acesso_expirado` → **modo de espera**: consulta `/conta/estado` a cada ~60 s sem logar, mostra o estado na interface e retoma sozinho. **O processo nunca sai** | A equipe pode alternar esses estados; sair causaria laço de reinício e de logins |
 | Política de concorrência com o navegador definida depois do lote de validação | Se uma sessão derruba a outra, a demo precisa de um roteiro |
@@ -114,7 +112,8 @@ Esse princípio corrige dois erros das revisões anteriores:
 
 | Decisão | Motivo |
 |---|---|
-| **Um único escalonador** com **concorrência 1** e um **limitador global** (balde de tokens com taxa fixa abaixo do limite; respeita `Retry-After`, depois `X-RateLimit-Reset`, depois backoff exponencial). Toda requisição passa por ele. **Timeout** por requisição | Ordem de aplicação garantida; `Remaining` coerente; bom cliente; mais simples de explicar que percentuais por fase |
+| **Um único escalonador** com **concorrência 1** e um **limitador global** (balde de tokens com taxa abaixo do limite **lido dos cabeçalhos**, que já mudou de 20 para 40; respeita `Retry-After`, depois `X-RateLimit-Reset`, depois backoff exponencial). Toda requisição passa por ele. **Timeout** por requisição. **5xx: retentar com backoff** e degradar a saúde da rota | Ordem de aplicação garantida; `Remaining` coerente; bom cliente; 500 intermitente observado na validação |
+| Paginação usa o `por_pagina` e o `total_paginas` **devolvidos na resposta** | O portal recorta `por_pagina` em silêncio para 50 |
 | Prioridades na fila do escalonador: **detalhe pedido pela interface** > **incremental** > detalhes de mudanças > detalhes de não finais (mais recentes primeiro) > detalhes de finais > reconciliação. Fila deduplicada por código (pedido repetido eleva a prioridade, não duplica) | O que a equipe olha vem primeiro; o incremental nunca espera a carga |
 | **Fase A:** `ordenar=-criado_em`, `por_pagina` máximo aceito, dedupe. Lê `total` no início. **Autoverificação:** códigos distintos ≥ `total` e soma do `painel/resumo`; se faltar, faz passada complementar. O cursor da fase A e a marca "fase A concluída" ficam persistidos. Reinício: retoma o cursor (upsert torna seguro refazer páginas) | Princípio de paginação; critério explícito de "carga completa"; reinício definido |
 | **Incremental:** a cada 5–10 s com jitter (modo demo; 30–60 s em modo repouso), `ordenar=-atualizado_em` da página 1 em diante até achar item com `atualizado_em < marca − margem`; dedupe; a marca avança para o maior `atualizado_em` visto, **limitada pelo relógio do portal** (cabeçalho `Date`). `atualizado_desde = marca − margem` só como otimização, se validado. Roda **durante** a fase B | Princípio de paginação; margem cobre empates, gravação atrasada e datas um pouco retroativas; data futura não cega o incremental; tráfego ocioso baixo |
@@ -134,7 +133,7 @@ Esse princípio corrige dois erros das revisões anteriores:
 | Status **gravado literalmente**; a máquina de estados (status × última ocorrência) só gera alertas | "Guarde o status como o portal informa" |
 | `numeric` para dinheiro e peso; `timestamptz` para datas | Float acumula erro; fuso explícito |
 | Nunca registrar token, cookie, senha ou `envio_link`; `.gitignore` cobre `.env` e `.env.*`, exceto `.env.example` | Credenciais fora do código e dos logs |
-| `User-Agent` e `X-RC-Client` com valor próprio, se o portal aceitar | Não se passar pelo front-end deles |
+| `X-RC-Client: portal-web/3.4.1` (obrigatório) e **`User-Agent` próprio** (`rotacerta-sync/x`), com a decisão explicada no README | O portal recusa outro valor de `X-RC-Client` (validado); a identificação honesta fica no `User-Agent`, que ele não verifica |
 
 ### Interface
 
