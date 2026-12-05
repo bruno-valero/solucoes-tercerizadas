@@ -396,3 +396,35 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
   - **Correção:** o script recusa credenciais vazias antes de qualquer requisição.
   - **Defeito cosmético junto:** com a senha vazia, a redação de segredos inseriu `<REDIGIDO>` entre cada caractere do arquivo salvo, que foi regenerado.
   - **Lição:** todo script que fala com o portal real passa pelas mesmas guardas do coletor.
+
+## 22. Perguntas do candidato sobre o coletor e a faixa de falha técnica
+
+Perguntas e sugestões do candidato nesta fase, com a resposta e o que mudou por causa delas.
+
+- **"O coletor está corrigindo coisas da 6a ou implementando a 6b?"**
+  - **Resposta:** as duas coisas, em sequência, com o mesmo agente. A IA conferiu a cópia de trabalho e confirmou que as mudanças eram só correções da revisão: só arquivos já existentes, nada de fase A nem de incremental.
+  - **Ordem:** 6a construída, revisada, corrigida, verificada no Docker, e só então a 6b começou.
+  - **Conclusão:** a IA tinha apresentado as duas coisas na mesma mensagem, o que confundiu. A ordem foi explicada.
+- **"Qual é o objetivo do coletor? É exigência do enunciado ou decisão nossa?"**
+  - **Resposta:** exigência. O enunciado manda construir três partes: coletor, base e interface (`desafio.md`, passo 4). Ele também lista o que o coletor deve fazer: autenticar e manter a sessão, primeira carga, manter-se atualizado sem baixar tudo, evitar duplicidade, guardar o histórico, aguentar falhas.
+  - **Decisão nossa é o "como":** serviço separado, uma requisição por vez, sessão no banco, carga em duas fases, fila de históricos e modo de espera.
+- **"Como o coletor sabe que algo mudou? Não deveria dar refresh na rota específica a cada pedido?"**
+  - **Resposta:** o portal não avisa ninguém, então só consultando. Há três mecanismos:
+    - o incremental, que pergunta "o que mudou desde a última vez" com `atualizado_desde`, numa requisição só;
+    - o pedido da interface por **uma** entrega, que já é o "refresh da rota específica";
+    - a reconciliação, para mudanças que não avançam `atualizado_em`.
+  - **Atualizar o detalhe a cada abertura,** mesmo sem sinal de mudança, foi descartado: não descobre mudanças e gasta requisições.
+- **"As entregas são as únicas coisas que ficam desatualizadas?"**
+  - **Resposta:** são os únicos **dados** que o desafio manda guardar. O coletor também acompanha o estado da conta, o limite lido dos cabeçalhos, a sessão, as entregas removidas e as contagens do painel, porque isso muda o comportamento dele.
+- **Briefing do front-end, a pedido do candidato:**
+  - as três telas: lista, detalhe e "Sincronização";
+  - a interface só lê o nosso banco;
+  - o histórico é pedido sob demanda;
+  - status literal, com rótulo só na tela;
+  - o estado: pronta e revisada, testada com dados de desenvolvimento.
+- **Sugestão do candidato: a faixa também deve cobrir falha técnica, não só mudança técnica.**
+  - **Motivo:** uma rota pode dar 500 sozinha, por exemplo numa arquitetura com uma função por rota, enquanto as outras funcionam. Isso também deixa dados velhos.
+  - **Conclusão:** a faixa passou a se chamar "**Falha ou mudança técnica no portal**" e inclui a **falha persistente de uma rota** (rota em `falhando` há mais de 60 s).
+    - **Conteúdo:** a consequência daquela rota, tirada do grafo de rotas do modelo formal, e o "desatualizado desde" com o horário do último sucesso dela. A lista fora deixa tudo velho; o detalhe fora deixa só os históricos.
+    - **Implementação:** sai da saúde por rota que o coletor já grava, sem mudança no coletor. Foi pedida ao agente da interface.
+  - **Por quê:** a equipe vê na hora **o que** está velho e **desde quando**, em vez de um "erro" genérico. É o "feedback gradual" que o plano previa desde o início, agora visível em todas as telas.
