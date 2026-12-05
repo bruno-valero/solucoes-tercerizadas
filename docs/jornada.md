@@ -428,3 +428,7 @@ Perguntas e sugestões do candidato nesta fase, com a resposta e o que mudou por
     - **Conteúdo:** a consequência daquela rota, tirada do grafo de rotas do modelo formal, e o "desatualizado desde" com o horário do último sucesso dela. A lista fora deixa tudo velho; o detalhe fora deixa só os históricos.
     - **Implementação:** sai da saúde por rota que o coletor já grava, sem mudança no coletor. Foi pedida ao agente da interface.
   - **Por quê:** a equipe vê na hora **o que** está velho e **desde quando**, em vez de um "erro" genérico. É o "feedback gradual" que o plano previa desde o início, agora visível em todas as telas.
+- **Decisão do candidato: `AGENTS.md` apontando para o `CLAUDE.md`.** O candidato pode usar modelos GPT no projeto, e eles leem `AGENTS.md`.
+  - **O que a IA confirmou na documentação oficial do Claude Code:** com um `CLAUDE.md` presente, o Claude Code lê só ele e ignora o `AGENTS.md`.
+  - **O que foi feito:** o `AGENTS.md` foi criado como **ponteiro**, mandando ler o `CLAUDE.md` inteiro e dizendo que todas as regras valem para qualquer agente. As regras continuam num lugar só.
+  - **Alternativa registrada:** mover o conteúdo para o `AGENTS.md` e deixar no `CLAUDE.md` só a importação `@AGENTS.md`. Ela carrega as regras automaticamente nas duas ferramentas, sem depender de o agente seguir o ponteiro.
