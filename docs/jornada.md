@@ -103,3 +103,35 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
 - **Regras novas do candidato:**
   - a IA acompanha as decisões e **pergunta antes de gravar** na jornada e no plano (registrado no `CLAUDE.md`);
   - resultados de investigação ganham um **relatório em Markdown**, não só JSON (`amostras-api/validacao/README.md`).
+
+## 14. Escolha de bibliotecas e modelo formal
+
+- **Propostas do candidato:**
+  - **Prisma** como ORM, cuidando das migrações;
+  - **Vitest** nos testes;
+  - **Makefile** com `make local` subindo tudo;
+  - revisão das duas propostas (a da IA e a dele) pelos **três modelos** (Haiku × Sonnet × Opus).
+- **Resultado da revisão:**
+  - **Prisma: rejeição unânime.**
+    - O `pg_advisory_lock` pertence a uma conexão, e o pool do Prisma não garante a mesma.
+    - O upsert dele não aceita condição.
+    - O SQL ficaria escondido justamente nos três pontos centrais (lock, upsert e histórico).
+    - Há risco no build do zero. O Haiku notou que o Node não remove tipos de `.ts` dentro de `node_modules`.
+  - **Makefile: aprovação unânime**, como atalho fino sobre o Compose, com o comando equivalente no README.
+  - **Testes: divergência.** Haiku e Opus preferiram `node:test`; o Sonnet aceitou o Vitest por ser a preferência do candidato.
+  - Desta vez, o Sonnet foi o mais rápido e econômico, e o Opus o mais detalhado (ex.: `sql.reserve()` no postgres.js para o lock).
+- **Decisões do candidato:**
+  - **SQL puro com postgres.js**, sem Prisma;
+  - **`node:test`**;
+  - **Makefile**.
+- **Nova regra do candidato para o registro:** as decisões dele vão para a jornada sem a IA perguntar, agrupadas numa entrada; as decisões e achados da IA continuam pedindo autorização. A regra foi escrita no `CLAUDE.md` sem redundância, reescrevendo o item que já existia.
+- **Modelo formal (`docs/modelo.md`):**
+  - máquina de estados;
+  - grafo de dependência entre rotas;
+  - proveniência das informações;
+  - invariantes I1–I11;
+  - o princípio de paginação com o contraexemplo;
+  - o modelo de carga com números medidos.
+- **Achados da IA ao escrever o modelo:**
+  - as amostras do lote de validação elevaram a base para **62 entregas distintas, cobrindo os 8 status**, e todas as hipóteses se mantiveram;
+  - apareceu um **tipo de ocorrência novo, `nova_tentativa`** (leva a `em_rota_entrega`). O schema o aceitou sem quebrar, como foi projetado, e ele entrou na lista de tipos conhecidos.
