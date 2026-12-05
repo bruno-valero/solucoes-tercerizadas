@@ -6,6 +6,9 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "verificar-amostras": "pnpm --filter @rotacerta/contratos verificar-amostras"
+    "verificar-amostras": "pnpm --filter @rotacerta/contratos verificar-amostras",
+    "migrar": "node --env-file=.env packages/banco/src/migrar.ts",
+    "dev": "pnpm --parallel --filter @rotacerta/api --filter @rotacerta/coletor --filter @rotacerta/web dev",
+    "testar": "pnpm typecheck && pnpm verificar-amostras && node --test"
   }
 }
