@@ -199,6 +199,8 @@ export interface ResultadoLista {
   final: boolean;
   criadoMs: number | null;
   atualizadoMs: number | null;
+  /** Campos fora do formato neste item (para o detector de mudança técnica). */
+  camposInvalidos: string[];
 }
 
 const FINAIS = new Set(["entregue", "devolvida", "cancelada"]);
@@ -230,6 +232,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
       final: FINAIS.has(existente.status ?? ""),
       criadoMs: existente.criado_em?.getTime() ?? null,
       atualizadoMs: v.atualizadoMs,
+      camposInvalidos: v.invalidos,
     };
   }
 
@@ -283,6 +286,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
     final: FINAIS.has(t.status ?? ""),
     criadoMs: t.criado_em?.getTime() ?? null,
     atualizadoMs: t.atualizado_em?.getTime() ?? null,
+    camposInvalidos: v.invalidos,
   };
 }
 

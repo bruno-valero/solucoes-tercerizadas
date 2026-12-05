@@ -7,11 +7,14 @@
  *   TIMEOUT_AUTH_MS   prazo do login e da renovação (padrão 30000)
  *   LOGINS_POR_HORA   orçamento de logins (padrão 5)
  *   MODO_COLETOR      demo (incremental a cada 5–10 s) ou repouso (30–60 s); padrão demo
- *   INCREMENTAL_DEMO_S, INCREMENTAL_REPOUSO_S  faixas "mín-máx" em segundos (politica-incremental.ts)
+ *   INCREMENTAL_*_S, INTERFACE_ATIVA_JANELA_S, MUDANCA_RECENTE_JANELA_S  ritmo do incremental (politica-incremental.ts)
+ *   PORTAL_PREFIXO_DADOS  prefixo das rotas de dados (padrão /v2)
+ *   PORTAL_CLIENTE    valor do X-RC-Client (padrão portal-web/3.4.1)
  *   MARGEM_INCREMENTAL_S  sobreposição do incremental (padrão 300; calibrada na etapa 8)
  */
 
-import { faixasDoAmbiente, type FaixasRitmo } from "./politica-incremental.ts";
+import { CLIENTE_PORTAL } from "@rotacerta/contratos";
+import { ritmoDoAmbiente, type ConfigRitmo } from "./politica-incremental.ts";
 
 export interface Config {
   /** URL normalizada (sem barra final), ou `null` se ausente ou inválida. */
@@ -27,8 +30,12 @@ export interface Config {
   modo: "demo" | "repouso";
   /** Sobreposição do incremental: lê desde `marca − margem`. */
   margemIncrementalMs: number;
-  /** Faixas do intervalo do incremental por modo. */
-  faixasIncremental: FaixasRitmo;
+  /** Ritmo adaptativo do incremental. */
+  ritmoIncremental: ConfigRitmo;
+  /** Prefixo das rotas de dados, ex.: `/v2` (se o portal mudar de versão, ajusta-se no .env). */
+  prefixoDados: string;
+  /** Valor do cabeçalho `X-RC-Client`. */
+  clientePortal: string;
 }
 
 /**
@@ -51,6 +58,12 @@ export function normalizarUrl(valor: string | undefined): string | null {
   }
 }
 
+/** `v3`, `/v3/` → `/v3`. Vazio → `/v2`. */
+export function normalizarPrefixo(valor: string | undefined): string {
+  const v = (valor ?? "").trim().replace(/^\/+|\/+$/g, "");
+  return v ? `/${v}` : "/v2";
+}
+
 function numero(valor: string | undefined, padrao: number): number {
   const n = Number(valor);
   return valor !== undefined && valor !== "" && Number.isFinite(n) && n > 0 ? n : padrao;
@@ -69,6 +82,8 @@ export function lerConfig(env: NodeJS.ProcessEnv = process.env): Config {
     loginsPorHora: numero(env.LOGINS_POR_HORA, 5),
     modo: env.MODO_COLETOR === "repouso" ? "repouso" : "demo",
     margemIncrementalMs: numero(env.MARGEM_INCREMENTAL_S, 300) * 1000,
-    faixasIncremental: faixasDoAmbiente(env),
+    ritmoIncremental: ritmoDoAmbiente(env),
+    prefixoDados: normalizarPrefixo(env.PORTAL_PREFIXO_DADOS),
+    clientePortal: env.PORTAL_CLIENTE?.trim() || CLIENTE_PORTAL,
   };
 }

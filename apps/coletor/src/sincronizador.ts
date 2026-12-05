@@ -24,22 +24,26 @@ import { ErroConta, ErroEncerrando, ErroLoginBloqueado, ErroPortal } from "./err
 import { registrarAlerta, type Sql } from "./estado.ts";
 import { enfileirar, Fila, type ItemFila, type OpcoesFila, type PedidoDetalhe } from "./fila.ts";
 import type { Log } from "./log.ts";
+import type { VigiaPortal } from "./mudanca.ts";
 import type { Portal } from "./portal.ts";
 import { gravarDaLista, gravarDetalhe, type ResultadoLista } from "./repositorio.ts";
-import { FAIXAS_PADRAO, proximoIntervalo, type FaixasRitmo, type ModoRitmo } from "./politica-incremental.ts";
+import { proximoIntervalo, RITMO_PADRAO, type ConfigRitmo, type ModoRitmo } from "./politica-incremental.ts";
 import { duracao } from "./tempo.ts";
 
 export interface OpcoesSincronizador {
   /**
    * Faixa fixa [mín, máx] ms para o intervalo do incremental (testes). Sem ela, vale a política
-   * `proximoIntervalo` (politica-incremental.ts) com `faixas` e `modo`.
+   * `proximoIntervalo` (politica-incremental.ts) com `ritmo` e `modo`. A faixa fixa ignora o mínimo
+   * de 10 s: só para testes.
    */
   incrementalMs?: [number, number];
   modo?: ModoRitmo;
-  /** Faixas da política por modo (padrão: plano, ou INCREMENTAL_DEMO_S / INCREMENTAL_REPOUSO_S). */
-  faixas?: FaixasRitmo;
+  /** Configuração do ritmo adaptativo (padrão: plano; por ambiente em `config.ts`). */
+  ritmo?: ConfigRitmo;
   /** Sobreposição do incremental. Padrão 5 min. */
   margemMs?: number;
+  /** Prefixo das rotas de dados (`PORTAL_PREFIXO_DADOS`). Padrão `/v2`. */
+  prefixoDados?: string;
   /** `por_pagina` pedido (o portal recorta em silêncio; vale o devolvido). Padrão 50. */
   porPagina?: number;
   /** Intervalo mínimo entre linhas de progresso. Padrão 10 s. */
@@ -49,6 +53,8 @@ export interface OpcoesSincronizador {
   /** Passadas complementares da fase A enquanto faltar entrega (empates instáveis, remoções). Padrão 3. */
   maxComplementares?: number;
   fila?: OpcoesFila;
+  /** Detector de mudança técnica: sinal de contrato e "normal" das rotas de dados. */
+  vigia?: VigiaPortal;
 }
 
 interface EstadoCarga {
@@ -62,7 +68,7 @@ interface EstadoCarga {
 }
 
 /** Erros do portal inteiro (não do item): adiam o item sem contar tentativa e sobem para o laço. */
-const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao"]);
+const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca"]);
 
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 
@@ -71,15 +77,22 @@ export class Sincronizador {
   readonly #portal: Portal;
   readonly #log: Log;
   readonly #fila: Fila;
-  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "faixas">>;
+  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "ritmo" | "incrementalMs" | "vigia">>;
+  readonly #vigia: VigiaPortal | undefined;
   readonly #modo: ModoRitmo;
-  readonly #faixas: FaixasRitmo;
+  readonly #ritmo: ConfigRitmo;
+  readonly #faixaFixa: [number, number] | null;
+  /** Início do último ciclo do incremental e o sorteio do jitter para o próximo. */
+  #ultimoCicloEm = 0;
+  #sorteio = Math.random();
+  /** `atividade_interface.ativa_em`, relido no máximo a cada 2 s. */
+  #interfaceAtivaEm: number | null = null;
+  #interfaceLidaEm = 0;
   /** Quando o incremental viu a última mudança (entrada da política de ritmo). */
   #ultimaMudancaEm: number | null = null;
   readonly #aoConcluirCarga: () => Promise<void>;
   #c: EstadoCarga = { concluida: false, offset: 0, totalInicial: null, iniciadaEm: null, complementar: false, varreduraId: 0, marca: null };
   #porPagina: number;
-  #proximoIncremental = 0;
   // Progresso (só para o log).
   #inicioCargaMs = 0;
   #paginasLidas = 0;
@@ -98,12 +111,12 @@ export class Sincronizador {
     this.#aoConcluirCarga = aoConcluirCarga;
     this.#fila = new Fila(sql, opcoes.fila);
     this.#modo = opcoes.modo ?? "demo";
-    this.#faixas = opcoes.incrementalMs
-      ? { demo: opcoes.incrementalMs, repouso: opcoes.incrementalMs }
-      : (opcoes.faixas ?? FAIXAS_PADRAO);
+    this.#ritmo = opcoes.ritmo ?? RITMO_PADRAO;
+    this.#faixaFixa = opcoes.incrementalMs ?? null;
+    this.#vigia = opcoes.vigia;
     this.#o = {
-      incrementalMs: this.#faixas[this.#modo],
       margemMs: opcoes.margemMs ?? 300_000,
+      prefixoDados: opcoes.prefixoDados ?? "/v2",
       porPagina: opcoes.porPagina ?? 50,
       progressoMs: opcoes.progressoMs ?? 10_000,
       ociosoMaxMs: opcoes.ociosoMaxMs ?? 2_000,
@@ -152,7 +165,7 @@ export class Sincronizador {
   async passo(): Promise<number> {
     let item = await this.#fila.proximo(0, 0);
     if (item) return this.#detalhe(item);
-    if (this.#c.marca !== null && Date.now() >= this.#proximoIncremental) {
+    if (this.#c.marca !== null && Date.now() >= (await this.#proximoIncremental())) {
       await this.#incremental();
       return 0;
     }
@@ -176,7 +189,7 @@ export class Sincronizador {
       this.#log("detalhes", `fila vazia: históricos em dia (${fmt(this.#detalhesFeitos)} buscados${decorrido}${esgotadas ? `; ${esgotadas} esgotados` : ""})`);
     }
     const ateFila = (await this.#fila.proximoEmMs()) ?? Infinity;
-    const ateIncremental = this.#c.marca === null ? Infinity : this.#proximoIncremental - Date.now();
+    const ateIncremental = this.#c.marca === null ? Infinity : (await this.#proximoIncremental()) - Date.now();
     return Math.max(0, Math.min(ateFila, ateIncremental, this.#o.ociosoMaxMs));
   }
 
@@ -196,7 +209,7 @@ export class Sincronizador {
     if (this.#inicioCargaMs === 0) this.#inicioCargaMs = Date.now();
     const pp = this.#porPagina;
     const pagina = Math.floor(this.#c.offset / pp) + 1;
-    const r = await this.#portal.obterResposta("lista", `/v2/entregas?ordenar=-criado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}`);
+    const r = await this.#portal.obterResposta("lista", `${this.#o.prefixoDados}/entregas?ordenar=-criado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}`);
     const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
     this.#porPagina = env.por_pagina;
     const inicioPagina = (pagina - 1) * env.por_pagina;
@@ -208,7 +221,7 @@ export class Sincronizador {
       // Relógio do portal: a marca do incremental começa aqui, para ele cobrir o que mudar durante a carga.
       this.#c.iniciadaEm = new Date(r.dataPortalMs ?? r.recebidaEmMs);
       this.#c.marca ??= this.#c.iniciadaEm.getTime();
-      this.#proximoIncremental = Date.now() + this.#intervaloIncremental();
+      this.#ultimoCicloEm = Date.now(); // o primeiro ciclo vem um intervalo depois da 1ª página
     }
     const resultados = await this.#gravarPagina(itens, this.#c.varreduraId, (res) =>
       res.regressao
@@ -310,7 +323,25 @@ export class Sincronizador {
       }
       await enfileirar(tx, pedidos);
     });
+    await this.#avaliarContrato(resultados).catch(() => {});
     return resultados;
+  }
+
+  /**
+   * Mudança técnica pelo conteúdo: a maioria dos itens da página (≥ 5 itens) com o MESMO campo fora
+   * do contrato é sinal estrutural; senão, a lista respondeu normalmente.
+   */
+  async #avaliarContrato(resultados: (ResultadoLista | null)[]): Promise<void> {
+    if (!this.#vigia) return;
+    const validos = resultados.filter((r): r is ResultadoLista => r !== null);
+    const porCampo = new Map<string, number>();
+    for (const r of validos) for (const c of r.camposInvalidos) porCampo.set(c, (porCampo.get(c) ?? 0) + 1);
+    const [campo, n] = [...porCampo.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+    if (validos.length >= 5 && n > validos.length / 2) {
+      await this.#vigia.sinal("lista", { codigo: "contrato", status: 200, evidencia: `campo ${campo} fora do contrato em ${n} de ${validos.length} itens` });
+    } else {
+      await this.#vigia.normal("lista");
+    }
   }
 
   async #camposInvalidos(tx: Sql, codigo: string): Promise<string[]> {
@@ -327,7 +358,7 @@ export class Sincronizador {
     this.#filaTinhaItens = true;
     const codigo = item.codigo_rastreio;
     try {
-      const r = await this.#portal.obterResposta("detalhe", `/v2/entregas/${encodeURIComponent(codigo)}`, { aceitar404: true });
+      const r = await this.#portal.obterResposta("detalhe", `${this.#o.prefixoDados}/entregas/${encodeURIComponent(codigo)}`, { aceitar404: true });
       if (r.status === 404) {
         // Candidata a ausente: só a reconciliação (varredura completa sem erro + 404) a marca.
         this.#log("detalhes", `${codigo}: 404 no detalhe; candidata a ausente (a reconciliação decide)`);
@@ -336,6 +367,7 @@ export class Sincronizador {
       }
       const g = await gravarDetalhe(this.#sql, r.corpo);
       await this.#fila.concluir(item);
+      await this.#vigia?.normal("detalhe").catch(() => {});
       this.#detalhesFeitos++;
       if (g.regressaoConfirmada) this.#log("gravacao", `${codigo}: regressão de atualizado_em confirmada pelo detalhe; o portal vence (alerta aberto)`);
       for (const a of g.alertas.filter((x) => !x.startsWith("regressao:"))) this.#log("gravacao", `alerta de fidelidade: ${a}`);
@@ -370,16 +402,32 @@ export class Sincronizador {
   // Incremental
   // -------------------------------------------------------------------------------------------
 
-  /** Intervalo até o próximo ciclo, pela política pura (o relógio e o sorteio são daqui). */
-  #intervaloIncremental(): number {
-    return proximoIntervalo(
-      { agora: Date.now(), ultimaMudancaEm: this.#ultimaMudancaEm, interfaceAtivaEm: null, modo: this.#modo, sorteio: Math.random() },
-      this.#faixas,
+  /**
+   * Quando o próximo ciclo vence: último ciclo + intervalo da política, recalculado a cada passo.
+   * Assim, se a interface abrir no meio de uma espera de 30 s, o ciclo vem antes (nunca antes do
+   * mínimo da política). O relógio, o sorteio e a leitura de `atividade_interface` são daqui.
+   */
+  async #proximoIncremental(): Promise<number> {
+    if (this.#faixaFixa) {
+      const [min, max] = this.#faixaFixa;
+      return this.#ultimoCicloEm + min + this.#sorteio * (max - min);
+    }
+    const agora = Date.now();
+    if (agora - this.#interfaceLidaEm >= 2_000) {
+      this.#interfaceLidaEm = agora;
+      const [l] = await this.#sql<{ ativa_em: Date | null }[]>`select ativa_em from atividade_interface where id = 1`.catch(() => []);
+      this.#interfaceAtivaEm = l?.ativa_em?.getTime() ?? null;
+    }
+    const intervalo = proximoIntervalo(
+      { agora, ultimaMudancaEm: this.#ultimaMudancaEm, interfaceAtivaEm: this.#interfaceAtivaEm, modo: this.#modo, sorteio: this.#sorteio },
+      this.#ritmo,
     );
+    return this.#ultimoCicloEm + intervalo;
   }
 
   async #incremental(): Promise<void> {
-    this.#proximoIncremental = Date.now() + this.#intervaloIncremental();
+    this.#ultimoCicloEm = Date.now();
+    this.#sorteio = Math.random();
     const marca = this.#c.marca as number;
     const desde = marca - this.#o.margemMs;
     const desdeIso = encodeURIComponent(new Date(desde).toISOString());
@@ -391,7 +439,7 @@ export class Sincronizador {
     for (let pagina = 1; ; pagina++) {
       const r = await this.#portal.obterResposta(
         "lista",
-        `/v2/entregas?ordenar=-atualizado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}&atualizado_desde=${desdeIso}`,
+        `${this.#o.prefixoDados}/entregas?ordenar=-atualizado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}&atualizado_desde=${desdeIso}`,
       );
       const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
       relogioPortal = r.dataPortalMs ?? relogioPortal;

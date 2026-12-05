@@ -19,6 +19,7 @@ Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SE
 | `sincronizador.ts` | Escalonador serial e o trabalho: fase A, fila de detalhes (fase B), incremental, logs de progresso |
 | `repositorio.ts` | Upsert da lista e gravação do detalhe (histórico por inteiro), validação campo a campo, alertas de fidelidade |
 | `politica-incremental.ts` | Intervalo do próximo ciclo do incremental (função pura, testada sozinha) |
+| `mudanca.ts` | Detecção de mudança técnica no portal (sinais estruturais, persistência, alertas) |
 | `fila.ts` | `fila_detalhes`: dedupe, LEAST, versão, backoff por item, `esgotada` |
 | `principal.ts` | Ponto de entrada: config, banco, sinais (encerramento gracioso), reinicia o laço se a partida falhar |
 | `coletor.ts` | Laço: configuração → lock → identidade → sessão → conta → ciclo; decide o modo diante de cada erro |
@@ -49,7 +50,9 @@ O processo nunca sai por causa do portal: sair faria o Compose reiniciá-lo em l
 
 O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4).
 
-O intervalo entre ciclos do incremental vem de uma política pura e isolada, `proximoIntervalo` em `politica-incremental.ts`: hoje 5–10 s (`demo`) ou 30–60 s (`MODO_COLETOR=repouso`), configuráveis por `INCREMENTAL_DEMO_S`/`INCREMENTAL_REPOUSO_S` ("mín-máx"). Ela já recebe a última mudança e a atividade da interface, mas ainda não as usa (ritmo adaptativo em discussão).
+**Ritmo do incremental** (política pura `proximoIntervalo`, em `politica-incremental.ts`): ~30 s em repouso; ~10 s se `atividade_interface.ativa_em` (gravado pela API) tem menos de 30 s ou se houve mudança nos últimos 2 min; **nunca menos de 10 s**; jitter só para cima (até +20%); `MODO_COLETOR=repouso` dobra. Variáveis: `INCREMENTAL_REPOUSO_S`, `INCREMENTAL_ATIVO_S`, `INCREMENTAL_MINIMO_S`, `INTERFACE_ATIVA_JANELA_S`, `MUDANCA_RECENTE_JANELA_S`, `INCREMENTAL_JITTER`. O vencimento é recalculado a cada passo: a interface abrindo no meio de uma espera de 30 s antecipa o ciclo.
+
+**Mudança técnica no portal** (`mudanca.ts`): `400 cliente_nao_suportado`, `404 {"detail": "Not Found"}` numa rota de dados que já respondeu, 200 sem `itens`/`total`, ou a maioria dos itens de uma página com o mesmo campo fora do contrato. Três sinais seguidos em ≥ 1 min, com outra rota saudável (exceto `cliente_nao_suportado`), abrem o alerta `mudanca_no_portal:<rota>` e um log explícito; a rota voltando ao normal o resolve. `Deprecation`/`Sunset` → `portal_descontinuacao`. Indisponibilidade (rede, timeout, 5xx, 503, 429) nunca é sinal. Prefixo dos dados e `X-RC-Client` vêm de `PORTAL_PREFIXO_DADOS` (`/v2`) e `PORTAL_CLIENTE` e aparecem no log de partida.
 
 - **Fase A:** `ordenar=-criado_em`, `por_pagina` devolvido, offset persistido (o reinício retoma dele), `visto_varredura` em cada entrega. Ao fim, **autoverificação**: códigos distintos vistos ≥ `total`; faltando, uma passada complementar; ainda faltando, alerta (a reconciliação completa).
 - **Fila (fase B):** não finais na prioridade 2, finais na 3, mais recentes primeiro. 404 = candidata a ausente (decisão da reconciliação). Falha do portal inteiro adia sem gastar tentativa; falha do item conta (6 tentativas → `esgotada`).

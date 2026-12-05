@@ -43,7 +43,7 @@ describe("banco: migração e schema", { skip: PULAR }, () => {
       select table_name as t from information_schema.tables where table_schema = 'public' order by 1`;
     assert.deepEqual(
       tabelas.map((l) => l.t),
-      ["_migracoes", "alertas", "entregas", "estado_coletor", "fila_detalhes", "ocorrencias", "saude_rotas", "sessao_portal"],
+      ["_migracoes", "alertas", "atividade_interface", "entregas", "estado_coletor", "fila_detalhes", "ocorrencias", "saude_rotas", "sessao_portal"],
     );
     // Linhas únicas semeadas uma vez só.
     const [{ n }] = await b.sql<{ n: number }[]>`select count(*) as n from estado_coletor`;

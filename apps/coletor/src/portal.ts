@@ -8,6 +8,7 @@
 import { ContaEstado } from "@rotacerta/contratos";
 import { codigoErro, ErroConta, ErroPortal } from "./erros.ts";
 import type { ClientePortal, RespostaPortal } from "./http.ts";
+import { ehRotaInexistente, type VigiaPortal } from "./mudanca.ts";
 import type { Log } from "./log.ts";
 import type { Sessao } from "./sessao.ts";
 import type { RotaSaude, Telemetria } from "./telemetria.ts";
@@ -35,12 +36,14 @@ export class Portal {
   readonly #sessao: Sessao;
   readonly #log: Log;
   readonly #telemetria: Telemetria;
+  readonly #vigia: VigiaPortal | undefined;
 
-  constructor(cliente: ClientePortal, sessao: Sessao, log: Log, telemetria: Telemetria) {
+  constructor(cliente: ClientePortal, sessao: Sessao, log: Log, telemetria: Telemetria, vigia?: VigiaPortal) {
     this.#cliente = cliente;
     this.#sessao = sessao;
     this.#log = log;
     this.#telemetria = telemetria;
+    this.#vigia = vigia;
   }
 
   get sessao(): Sessao {
@@ -70,6 +73,13 @@ export class Portal {
         throw new ErroPortal(rota, "sessao", `${rota}: 401 ${codigo} mesmo depois de renovar`, 401);
       }
       if (r.status === 403) throw new ErroConta(codigo || "proibido", `${rota} recusada pela conta (403 ${codigo})`);
+      // Sinais de mudança técnica: nunca são "entrega inexistente" nem falha de um item.
+      if (r.status === 404 && ehRotaInexistente(r.corpo)) {
+        throw new ErroPortal(rota, "mudanca", `${rota}: 404 {"detail": "Not Found"}: a rota não existe (o portal pode ter mudado de versão)`, 404);
+      }
+      if (r.status === 400 && codigo === "cliente_nao_suportado") {
+        throw new ErroPortal(rota, "mudanca", `${rota}: 400 cliente_nao_suportado (o X-RC-Client pode ter mudado)`, 400);
+      }
       if (r.status === 404 && aceitar404) return r;
       if (r.status !== 200) throw new ErroPortal(rota, "http", `${rota}: resposta ${r.status} ${codigo}`.trim(), r.status);
       return r;
@@ -87,6 +97,9 @@ export class Portal {
     if (p.success) return p.data;
     const campo = p.error.issues[0]?.path.map(String).join(".") || "(raiz)";
     await this.#telemetria.falha(rota, `envelope fora do contrato (${campo})`);
+    if (rota === "lista") {
+      await this.#vigia?.sinal(rota, { codigo: "envelope", status: 200, evidencia: `200 sem o envelope esperado (${campo})` }).catch(() => {});
+    }
     throw new ErroPortal(rota, "envelope", `${rota}: resposta fora do contrato (campo ${campo})`);
   }
 

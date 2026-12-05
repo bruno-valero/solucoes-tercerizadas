@@ -12,7 +12,7 @@ import { criarConexao } from "@rotacerta/banco";
 import { hashEntregaLista } from "@rotacerta/contratos";
 import type { Config } from "../src/config.ts";
 import { OPCOES_CONEXAO_LOCK, type FabricaConexaoLock } from "../src/guardas.ts";
-import { FAIXAS_PADRAO } from "../src/politica-incremental.ts";
+import { RITMO_PADRAO } from "../src/politica-incremental.ts";
 import { ClientePortal } from "../src/http.ts";
 import { Limitador } from "../src/limitador.ts";
 import { criarLogMemoria, type Log } from "../src/log.ts";
@@ -97,7 +97,9 @@ export function configDe(portal: PortalFalso, extra: Partial<Config> = {}): Conf
     loginsPorHora: 100,
     modo: "demo",
     margemIncrementalMs: 300_000,
-    faixasIncremental: FAIXAS_PADRAO,
+    ritmoIncremental: RITMO_PADRAO,
+    prefixoDados: "/v2",
+    clientePortal: "portal-web/3.4.1",
     ...extra,
   };
 }

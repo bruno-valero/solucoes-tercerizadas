@@ -26,6 +26,7 @@ import { codigoErro, ErroEncerrando, ErroPortal, truncar, type TipoFalha } from 
 import type { Limitador } from "./limitador.ts";
 import { segundosAteReset } from "./limitador.ts";
 import type { Log } from "./log.ts";
+import { ehRotaInexistente, ROTAS_DE_DADOS, type VigiaPortal } from "./mudanca.ts";
 import type { RotaSaude, Telemetria } from "./telemetria.ts";
 import { backoff, dormir, duracao } from "./tempo.ts";
 
@@ -78,6 +79,10 @@ export interface OpcoesCliente {
   max429?: number;
   /** Encerramento: as esperas terminam e nenhuma tentativa nova começa. */
   sinal?: AbortSignal;
+  /** Valor do `X-RC-Client` (`PORTAL_CLIENTE`). Padrão `portal-web/3.4.1`. */
+  cliente?: string;
+  /** Detector de mudança técnica (mudanca.ts). */
+  vigia?: VigiaPortal;
 }
 
 type Tentativa =
@@ -95,6 +100,8 @@ export class ClientePortal {
   readonly #backoffTetoMs: number;
   readonly #max429: number;
   readonly #sinal: AbortSignal | undefined;
+  readonly #cliente: string;
+  readonly #vigia: VigiaPortal | undefined;
 
   constructor(opcoes: OpcoesCliente, log: Log, telemetria: Telemetria, limitador: Limitador) {
     this.#base = opcoes.baseUrl.replace(/\/+$/, "") + PREFIXO_API;
@@ -107,6 +114,8 @@ export class ClientePortal {
     this.#backoffTetoMs = opcoes.backoffTetoMs ?? 30_000;
     this.#max429 = opcoes.max429 ?? 8;
     this.#sinal = opcoes.sinal;
+    this.#cliente = opcoes.cliente ?? CLIENTE_PORTAL;
+    this.#vigia = opcoes.vigia;
   }
 
   get limitador(): Limitador {
@@ -146,6 +155,7 @@ export class ClientePortal {
           falha = { tipo: "json_invalido", detalhe: `${r.status} com corpo que não é JSON válido (truncado?)`, status: r.status };
         } else {
           await this.#registrarSaude(p.rota, r);
+          await this.#observar(p.rota, r);
           return r;
         }
       }
@@ -162,6 +172,27 @@ export class ClientePortal {
     }
   }
 
+  /**
+   * Sinais estruturais para o detector de mudança técnica. Só respostas da APLICAÇÃO chegam aqui
+   * (indisponibilidade é retentada acima e nunca vira sinal). As rotas de dados declaram "normal"
+   * depois de validar o corpo (portal.ts / sincronizador.ts); as demais, aqui, num 2xx.
+   */
+  async #observar(rota: RotaSaude, r: RespostaPortal): Promise<void> {
+    if (!this.#vigia) return;
+    try {
+      const codigo = codigoErro(r.corpo);
+      if (r.status === 400 && codigo === "cliente_nao_suportado") {
+        await this.#vigia.sinal(rota, { codigo: "cliente_nao_suportado", status: 400, evidencia: `400 ${codigo}` });
+      } else if (r.status === 404 && ROTAS_DE_DADOS.includes(rota) && ehRotaInexistente(r.corpo) && this.#vigia.jaRespondeu(rota)) {
+        await this.#vigia.sinal(rota, { codigo: "rota_inexistente", status: 404, evidencia: '404 {"detail": "Not Found"}' });
+      } else if (r.status >= 200 && r.status < 300 && !ROTAS_DE_DADOS.includes(rota)) {
+        await this.#vigia.normal(rota);
+      }
+    } catch (e) {
+      this.#log("banco", `não consegui registrar o sinal de mudança técnica: ${(e as Error).message}`);
+    }
+  }
+
   /** 2xx e 404 = ok; 401/403 = sessão/conta (sem efeito na saúde); 3xx e demais 4xx = falhando. */
   async #registrarSaude(rota: RotaSaude, r: RespostaPortal): Promise<void> {
     if ((r.status >= 200 && r.status < 300) || r.status === 404) return this.#telemetria.sucesso(rota, r.latenciaMs);
@@ -172,7 +203,7 @@ export class ClientePortal {
   async #tentar(p: PedidoPortal, n429: number): Promise<Tentativa> {
     const cabecalhos: Record<string, string> = {
       Accept: "application/json",
-      "X-RC-Client": CLIENTE_PORTAL,
+      "X-RC-Client": this.#cliente,
       "User-Agent": USER_AGENT,
     };
     if (p.token) cabecalhos.Authorization = `Bearer ${p.token}`;
@@ -198,6 +229,7 @@ export class ClientePortal {
       return falhaDeRede(e, timeoutMs);
     }
     this.#limitador.observar(res.headers);
+    await this.#vigia?.cabecalhos(p.rota, res.headers).catch(() => {});
 
     // 429 que será repetido: pausa o limitador AGORA, antes de liberar a fila para a próxima.
     let espera: ReturnType<typeof espera429> | undefined;

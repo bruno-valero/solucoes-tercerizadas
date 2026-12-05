@@ -21,6 +21,7 @@ import type { Log } from "./log.ts";
 import { Portal, type EstadoConta } from "./portal.ts";
 import { Sessao, type OpcoesSessao } from "./sessao.ts";
 import { Sincronizador, type OpcoesSincronizador } from "./sincronizador.ts";
+import { VigiaPortal, type OpcoesVigia } from "./mudanca.ts";
 import { Telemetria, type OpcoesTelemetria } from "./telemetria.ts";
 import { backoff, dormir, duracao, hora } from "./tempo.ts";
 
@@ -51,6 +52,7 @@ export interface OpcoesColetor {
   sessao?: Partial<Omit<OpcoesSessao, "login" | "senha" | "antesDeAutenticar" | "aoAutenticar">>;
   telemetria?: OpcoesTelemetria;
   sincronizador?: OpcoesSincronizador;
+  vigia?: OpcoesVigia;
 }
 
 const PADRAO: Intervalos = { cicloMs: 1_000, contaMs: 60_000, esperaMs: 60_000, lockMs: 5_000, erroBaseMs: 2_000, erroTetoMs: 60_000 };
@@ -81,7 +83,10 @@ function erroDeConfiguracao(config: Config): string | null {
 export async function executarColetor(o: OpcoesColetor): Promise<void> {
   const { sql, config, log, sinal, conexaoLock } = o;
   const iv: Intervalos = { ...PADRAO, ...o.intervalos };
-  log("coletor", `iniciando (portal ${config.portalUrl ?? "não configurado"})`);
+  log(
+    "coletor",
+    `iniciando (portal ${config.portalUrl ?? "não configurado"}; rotas de dados em ${config.prefixoDados}; X-RC-Client ${config.clientePortal})`,
+  );
   const estado = new EstadoColetor(sql, log);
 
   // --- 1. configuração, ANTES do lock --------------------------------------------------------
@@ -125,8 +130,10 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
 
     // --- montagem --------------------------------------------------------------------------
     const limitador = new Limitador(log, { ...o.limitador, sinal });
+    const vigia = new VigiaPortal(sql, log, o.vigia);
+    await vigia.carregar();
     const cliente = new ClientePortal(
-      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, ...o.http, sinal },
+      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, cliente: config.clientePortal, vigia, ...o.http, sinal },
       log,
       telemetria,
       limitador,
@@ -164,11 +171,13 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       antesDeAutenticar: garantirLock,
       aoAutenticar: gravarIdentidade,
     });
-    const portal = new Portal(cliente, sessao, log, telemetria);
+    const portal = new Portal(cliente, sessao, log, telemetria, vigia);
     await sessao.carregar();
     const sinc = new Sincronizador(sql, portal, log, () => estado.definirModo("operando", null), {
       modo: config.modo,
-      faixas: config.faixasIncremental,
+      ritmo: config.ritmoIncremental,
+      prefixoDados: config.prefixoDados,
+      vigia,
       margemMs: config.margemIncrementalMs,
       ociosoMaxMs: iv.cicloMs,
       ...o.sincronizador,

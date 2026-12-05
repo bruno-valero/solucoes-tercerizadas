@@ -15,6 +15,7 @@ export type TipoFalha =
   | "limite" //        429 seguidos demais
   | "sessao" //        401 mesmo depois de renovar
   | "sem_resposta" //  login sem resposta da aplicação (rede, timeout, 5xx, HTML): não conta no orçamento
+  | "mudanca" //       sinal estrutural de mudança técnica (rota inexistente, cliente não suportado)
   | "http"; //         outro status inesperado
 
 /** Falha do portal (transitória ou de contrato): o laço espera com backoff e tenta de novo. */
