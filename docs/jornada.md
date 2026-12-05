@@ -500,3 +500,39 @@ Perguntas e sugestões do candidato nesta fase, com a resposta e o que mudou por
 - O candidato reforçou que suas perguntas, ideias e exigências devem ser registradas na jornada. Ao abrir uma entrega com ocorrência pelo Painel, observou que o bloco de busca de histórico permanecia na tela e pediu verificar se faltava implementação ou havia um erro. Citou três blocos amarelos, incluindo `historico_inicio` com 27 detecções. Pediu compactar os alertas, trocar códigos com underscores por rótulos legíveis, aproveitar ícones e tooltips e dar à linha do tempo fonte maior sem depender de negrito, mais espaço entre os eventos e destaque no hover. Depois de testar Sincronização, aprovou a apresentação e pediu que Alertas abertos fique no fim, para consultar primeiro o estado do coletor e a carga inicial.
 - O candidato pediu mostrar há quanto tempo o evento ocorreu no tooltip do histórico, para evitar calcular a diferença a partir da data e da hora. Pediu manter a origem em uma linha, com o ícone da base um pouco maior. Autorizou registrar também as decisões da IA e publicar os commits no remoto.
 - Na leitura da API local, o Codex observou sete entregas com ocorrência cujo histórico já estava guardado em ordem decrescente. O evento anunciado no resumo estava na primeira posição e o registro inicial, na última. A decisão foi inverter a sequência apenas quando a ordem e esses dois pontos correspondem, preservando a validação de divergências e resolvendo os alertas de início e sequência quando a releitura confirma a correção. O tooltip reaproveita o relógio da aplicação e encurta o rótulo da origem para caber em uma linha.
+
+## 28. Trabalho da IA em paralelo ao Codex: portal falso, Docker isolado, DDD, modelo com dados reais, roteiro da demo e plano da etapa 9
+
+Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que não conflitassem com ele e que não derrubassem o servidor real, que estava sincronizando.
+
+- **Retomada depois do limite de uso:** a IA encontrou o projeto real no ar (subido pelo candidato) e o trabalho do Codex sem commit. Por isso, não fez commit nem editou nenhum arquivo dele até o commit dele.
+  - **Leitura do banco real:** 2.008 entregas, 16% de 5xx tratados sem queda, janela do limite variando de 3 a 13 s, 2 logins no dia e um atraso entre a mudança no portal e a gravação de ~41 s na mediana.
+  - **Na prática,** isso foi a etapa 8, feita pelo candidato.
+- **Portal falso mais fiel** (agente Sonnet, cópia isolada): 503 `servico_indisponivel` em JSON, janela de limite variável, 404 de rota inexistente igual ao real (`{"detail": "Not Found"}`) e falhas de mudança técnica.
+- **Pergunta do candidato: o `make local` acumula lixo? Não existe um "make local down"?**
+  - **A IA verificou:** o `make local` recria sempre os mesmos 4 containers; o "down" é o `make parar`.
+  - **O risco real era outro:** a imagem `rotacerta-app` é compartilhada, e um build de teste trocaria o código do coletor real num reinício.
+  - **Decisões do candidato:** liberar o Docker para agentes, desde que isolado; remover os bancos de teste antigos e as cópias de trabalho dos agentes.
+  - **Conclusão:** `scripts/isolado.sh`, com projeto, imagem, portas e banco próprios, sem ler o `.env`. Testado com o real no ar: os containers reais não mudaram.
+- **DDD revisado com a skill** (decisão da entrada 9):
+  - **o que foi acrescentado:** subdomínios classificados, a fronteira de cada contexto justificada, agregados, mapa de contextos e casos de uso que cruzam fronteiras;
+  - **decisão C1, resolvida pelo candidato:** a sincronização é core neste app. Quando ele disse "infraestrutura" (entrada 17), olhava pela perspectiva de entender o negócio do portal, em que ela é só um meio. As duas valem.
+  - **Regra que vale nas duas perspectivas:** em relação ao negócio logístico, a sincronização copia e não julga.
+- **Pergunta do candidato: há algo que adiante sem depender do Codex?** A IA propôs três frentes, e o candidato pediu os três revisores ao fim de cada uma.
+  - **Modelo validado com os dados reais** (2.015 entregas, 10.254 ocorrências):
+    - histórico completo, sem lacunas nem duplicatas;
+    - o campo novo `canal_venda`, prova de que o portal evoluiu e a réplica aguentou;
+    - dois tipos de ocorrência que não conhecíamos;
+    - a máquina de estados real: cancelamento só antes da coleta, nada depois de um estado final, 92% de pontualidade.
+
+    **Erro da IA:** ela escreveu 10.189 ocorrências, de uma leitura anterior, e os três revisores pegaram. **Divergência entre eles:** pôr os tipos novos no gerador do falso. A IA seguiu o Haiku: não pôr, para a hipótese do status deles não virar gabarito de teste.
+  - **Roteiro da demo** (`docs/demo.md`). Os revisores conferiram as linhas de log no código e apontaram dois riscos: a etapa 9 pendente e o orçamento de logins. Entraram "o que acontece quando o portal falha" em cinco frases, a cola de comandos do plano B e a tabela "o que pedi / o que estava errado / como percebi".
+  - **Plano da etapa 9** (`docs/plans/09-reconciliacao.md`). Os três revisores acharam as mesmas falhas:
+    - "qualquer falha de página cancela" faria a varredura quase nunca terminar com 16% de 503;
+    - a comparação com valor nulo deixaria uma entrega removida passar;
+    - faltava uma trava contra ausência em massa;
+    - qualquer 404 contaria como ausência.
+
+    **Decisões do candidato:** seguir as recomendações (15 min, reler as não finais, finais como limitação, botão "reconciliar agora").
+- **Achado do Codex que mudou o modelo:** 33 entregas chegaram com o histórico em ordem decrescente, o que viola a I3 depois de ela valer em 2.015 de 2.015. A IA registrou isso nas invariantes e no registro de incertezas.
+  - **Ponto a conferir:** ficaram 33 alertas `historico_reescrito` abertos, provavelmente efeito da própria inversão.

@@ -12,7 +12,7 @@ Em relação ao negócio logístico, a sincronização é **infraestrutura**: o 
 |---|---|---|---|---|
 | I1 | `codigo_rastreio` identifica a entrega; uma linha por código | S | desafio | chave do upsert |
 | I2 | O status é gravado literalmente; o conjunto é aberto | S | desafio | enum aberto no schema |
-| I3 | `ocorrencias` vem em ordem cronológica, e o último item é igual a `ultima_ocorrencia` | S | observada (2.015/2.015 históricos reais) | `ultima_ocorrencia` diferente da guardada → histórico pendente |
+| I3 | `ocorrencias` vem em ordem cronológica, e o último item é igual a `ultima_ocorrencia` | S | observada (2.015/2.015 em 05/12); depois violada em 33 entregas com histórico em ordem decrescente, que o coletor inverte quando os extremos correspondem | `ultima_ocorrencia` diferente da guardada → histórico pendente |
 | I4 | `atualizado_em` é igual ao `ocorrido_em` da última ocorrência | S | observada (2.015/2.015) | justifica o incremental por `atualizado_em`; a reconciliação por hash cobre a exceção |
 | I5 | O status é função do tipo da última ocorrência ([`estados.md`](estados.md)) | D | observada nos 7 status presentes em 05/12 (todas as 2.015; `ocorrencia` só nas amostras) | nenhum na sincronização; o status **nunca** é derivado |
 | I6 | `entregue_em` existe se e somente se o status é `entregue`, e coincide com o `ocorrido_em` de `entrega_realizada` | D | observada (2.015/2.015 e 1.745/1.745) | nenhum na sincronização |
@@ -27,7 +27,7 @@ Valor estranho num formato válido (ex.: frete negativo) também é assunto de d
 ## Fatos verificados
 
 **Na base real** (05/12: 2.015 entregas e 10.254 ocorrências sincronizadas, lidas por consultas ao nosso banco; detalhes em [`estados.md`](estados.md)):
-- **histórico completo e sem duplicatas** (o requisito do desafio), num instantâneo às 14:51 com 2.016 entregas: nenhuma lacuna na sequência (`seq` de 0 a n−1, a posição no array do portal), nenhuma ocorrência repetida, nenhum campo nulo, nenhuma entrega sem histórico, pendente ou com formato inesperado;
+- **histórico completo e sem duplicatas** (o requisito do desafio), num instantâneo às 14:51 com 2.016 entregas: nenhuma lacuna na sequência (`seq` de 0 a n−1: a posição no histórico do portal, ou a posição cronológica quando o coletor inverte um histórico decrescente), nenhuma ocorrência repetida, nenhum campo nulo, nenhuma entrega sem histórico, pendente ou com formato inesperado;
 - I3, I4, I6 e I7 em 2.015/2.015 (entregue_em em 1.745/1.745); nenhum histórico fora de ordem nem com empate interno;
 - I5 em todos os status presentes; os tipos novos `destinatario_ausente` e `endereco_nao_localizado` nunca estavam como última ocorrência, então o status deles é não observado;
 - empates entre entregas: 2 pares com o mesmo `atualizado_em` e 2 pares com o mesmo `criado_em` (os empates existem, raros; ver [`paginacao.md`](paginacao.md));
