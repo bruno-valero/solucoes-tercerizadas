@@ -4,7 +4,7 @@
  *   1 = mudança vista pelo incremental (ou regressão a confirmar)
  *   2 = entrega não final (carga inicial)
  *   3 = entrega final (carga inicial)
- *   4 = divergência da reconciliação (etapa 9)
+ *   4 = reconciliação (etapa 9): divergência de hash, releitura das não finais, candidata a ausente
  * Deduplicada por código: um pedido repetido eleva a prioridade (LEAST), incrementa a versão e
  * reabre um item `esgotada`. Ao concluir, apaga só se a versão não mudou (um pedido que chegou
  * durante a busca não se perde).
@@ -38,8 +38,12 @@ export interface OpcoesFila {
   backoffTetoMs?: number;
 }
 
-/** Enfileira (ou eleva) vários pedidos numa só instrução. Códigos repetidos: fica o mais urgente. */
-export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[]): Promise<void> {
+/**
+ * Enfileira (ou eleva) vários pedidos numa só instrução. Códigos repetidos: fica o mais urgente.
+ * `reabrirEsgotada: false` (divergências e releituras da reconciliação): um item `esgotada` fica
+ * como está; senão cada varredura reabriria todos os esgotados.
+ */
+export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[], { reabrirEsgotada = true } = {}): Promise<void> {
   const porCodigo = new Map<string, PedidoDetalhe>();
   for (const p of pedidos) {
     const atual = porCodigo.get(p.codigo);
@@ -64,7 +68,8 @@ export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[]): Promise<vo
       solicitado_em = now(),
       estado = 'pendente',
       tentativas = case when fila_detalhes.estado = 'esgotada' then 0 else fila_detalhes.tentativas end,
-      proxima_tentativa_em = case when fila_detalhes.estado = 'esgotada' then now() else fila_detalhes.proxima_tentativa_em end`;
+      proxima_tentativa_em = case when fila_detalhes.estado = 'esgotada' then now() else fila_detalhes.proxima_tentativa_em end
+    where ${reabrirEsgotada} or fila_detalhes.estado <> 'esgotada'`;
 }
 
 export class Fila {
@@ -80,8 +85,8 @@ export class Fila {
     this.#backoffTetoMs = opcoes.backoffTetoMs ?? 600_000;
   }
 
-  enfileirar(pedidos: PedidoDetalhe[]): Promise<void> {
-    return enfileirar(this.#sql, pedidos);
+  enfileirar(pedidos: PedidoDetalhe[], opcoes?: { reabrirEsgotada?: boolean }): Promise<void> {
+    return enfileirar(this.#sql, pedidos, opcoes);
   }
 
   /** O próximo item vencido com prioridade entre `min` e `max`, por (prioridade, ordem). */

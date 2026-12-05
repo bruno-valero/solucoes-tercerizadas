@@ -495,3 +495,24 @@ export async function gravarDetalhe(
     return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu };
   });
 }
+
+/**
+ * Ausência (etapa 9), decidida pelo ESTADO e não pelo motivo do item da fila: marca só se a entrega
+ * é candidata da varredura em curso, isto é, a leitura terminou completa (`varredura_etapa =
+ * 'candidatas'`) e a entrega não foi vista desde o início dela (`visto_em < varredura_iniciada_em`,
+ * as duas no relógio do banco). Quem chama já garantiu o 404 `nao_encontrado` da aplicação.
+ * Devolve `true` se marcou (e abriu o alerta `ausente:<código>`).
+ */
+export async function marcarAusenteSeCandidata(sql: Conexao, codigo: string): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [l] = await tx<{ status: string | null; varredura_id: number }[]>`
+      update entregas e set ausente_no_portal = true, ausente_desde = now(), sincronizado_em = now()
+      from estado_coletor s
+      where s.id = 1 and s.varredura_etapa = 'candidatas' and e.codigo_rastreio = ${codigo}
+        and not e.ausente_no_portal and e.visto_em < s.varredura_iniciada_em
+      returning e.status, s.varredura_id`;
+    if (!l) return false;
+    await registrarAlerta(tx, `ausente:${codigo}`, "ausente_no_portal", { status: l.status, varredura: l.varredura_id }, codigo);
+    return true;
+  });
+}

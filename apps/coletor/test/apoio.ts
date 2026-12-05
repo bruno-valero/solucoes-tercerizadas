@@ -106,6 +106,7 @@ export function configDe(portal: PortalFalso, extra: Partial<Config> = {}): Conf
     ritmoIncremental: RITMO_PADRAO,
     prefixoDados: "/v2",
     clientePortal: "portal-web/3.4.1",
+    reconciliacaoIntervaloMs: 900_000,
     ...extra,
   };
 }
@@ -206,7 +207,9 @@ export function loginOk(cookie = "cookie-stub-1"): { status: number; corpo: unkn
 /** Opções de um coletor rápido para os testes de sincronização (ritmo alto, incremental curto). */
 export const RAPIDO: Partial<OpcoesColetor> = {
   limitador: { ritmoInicial: 300, ritmoMaximo: 300 },
-  sincronizador: { incrementalMs: [150, 250], progressoMs: 1_000, ociosoMaxMs: 100, fila: { backoffBaseMs: 200, backoffTetoMs: 1_000 } },
+  // Reconciliação desligada por padrão (os testes dela ligam): a releitura das não finais mudaria
+  // as contagens de detalhes dos outros testes.
+  sincronizador: { incrementalMs: [150, 250], progressoMs: 1_000, ociosoMaxMs: 100, fila: { backoffBaseMs: 200, backoffTetoMs: 1_000 }, reconciliacaoMs: null },
 };
 
 const chaveOc = (o: unknown) => {

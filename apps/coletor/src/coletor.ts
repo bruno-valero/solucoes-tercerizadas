@@ -191,6 +191,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       prefixoDados: config.prefixoDados,
       vigia,
       margemMs: config.margemIncrementalMs,
+      reconciliacaoMs: config.reconciliacaoIntervaloMs,
       ociosoMaxMs: iv.cicloMs,
       ...o.sincronizador,
       antesDeGravar: verificarLock,

@@ -10,7 +10,7 @@
  *   `tentativas`; depois, `ErroPortal`. O 503 em HTML (manutenção) é tratado sem exigir JSON.
  * - Os demais status (2xx, 3xx, 4xx) voltam para quem chamou, que decide o que significam.
  *
- * Saúde da rota: 2xx e 404 de entrega inexistente contam como `ok`; 3xx e os demais 4xx como `falhando`; 401 e 403 não
+ * Saúde da rota: 2xx e 404 de entrega inexistente (`nao_encontrado`) contam como `ok`; 3xx e os demais 4xx como `falhando`; 401 e 403 não
  * mexem na saúde (são sessão e conta, tratados por quem chamou); 429 é `limitada`.
  *
  * Cookie `rc_rt`: o portal o troca a cada renovação e invalida o anterior. Por isso o cookie
@@ -198,7 +198,7 @@ export class ClientePortal {
 
   /** 404 estrutural degrada a rota sem avançar seu último sucesso. */
   async #registrarSaude(rota: RotaSaude, r: RespostaPortal): Promise<void> {
-    if ((r.status >= 200 && r.status < 300) || (rota === "detalhe" && r.status === 404 && !ehRotaInexistente(r.corpo))) {
+    if ((r.status >= 200 && r.status < 300) || (rota === "detalhe" && r.status === 404 && codigoErro(r.corpo) === "nao_encontrado")) {
       return this.#telemetria.sucesso(rota, r.latenciaMs);
     }
     if (r.status === 401 || r.status === 403) return;
