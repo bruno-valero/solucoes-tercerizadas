@@ -43,3 +43,16 @@ As revisões do plano tinham listado essas perguntas.
 4. **Terceira execução:** 14 requisições, todas bem-sucedidas.
 
 **Custo total do lote:** 18 requisições à API e 2 logins (fora o login recusado pelo cabeçalho), nenhum 429.
+
+## Sonda de versões da API (05/12, ~10:19)
+
+Decisão do candidato (jornada, entrada 21): verificar se existem versões paralelas da rota de entregas, para estar preparado caso a versão mude durante a demo. Script [`scripts/sonda-versoes.py`](../../scripts/sonda-versoes.py): 1 login, `GET /v1/entregas?por_pagina=1` e `GET /v3/entregas?por_pagina=1`, com 5 s entre elas.
+
+| Pergunta | Resposta | Evidência | Impacto no coletor |
+|---|---|---|---|
+| Existem `/v1` ou `/v3` da rota de entregas? | **Não:** as duas dão 404 | `versoes-2-*`, `versoes-3-*` | Só a `/v2` existe hoje; nada a adotar |
+| Como o portal responde a uma rota inexistente? | `{"detail": "Not Found"}` (404 padrão do framework), **sem** cabeçalhos `X-RateLimit-*` e sem o envelope de erro da aplicação (`{"erro", "mensagem"}`, usado por exemplo no `nao_encontrado` do detalhe) | idem | Assinatura que distingue "a rota deixou de existir" (mudança técnica) de "entrega inexistente" e de "portal fora do ar" |
+| Há cabeçalhos de versão ou de descontinuação (`Deprecation`, `Sunset`)? | Não, em nenhuma das respostas | idem | Nada a observar hoje; o coletor passa a registrá-los se aparecerem |
+
+**O que deu errado:** a primeira execução enviou um login com credenciais **vazias** (`401 credenciais_invalidas`, `versoes-1-login.json`): o `.env` local não tinha `RC_LOGIN`/`RC_SENHA` e o script, escrito pela IA, não conferia isso. Custou uma tentativa de login. O script passou a recusar credenciais vazias antes de qualquer requisição. A segunda execução usou as credenciais corretas e sobrescreveu `versoes-1-login.json` com o login bem-sucedido.
+

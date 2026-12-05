@@ -195,6 +195,19 @@ CREATE TABLE estado_coletor (
 INSERT INTO estado_coletor (id) VALUES (1);
 
 -- ---------------------------------------------------------------------------
+-- Atividade da interface (linha única). Escrita SÓ pela API, no máximo a cada ~5 s, quando
+-- alguém tem a interface aberta; lida pelo coletor para escolher o ritmo do incremental
+-- (~10 s com a interface ativa, ~30 s em repouso). Tabela própria para o estado do coletor
+-- continuar com um único escritor. Não guarda nada sensível.
+-- ---------------------------------------------------------------------------
+CREATE TABLE atividade_interface (
+  id         smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  ativa_em   timestamptz
+);
+
+INSERT INTO atividade_interface (id) VALUES (1);
+
+-- ---------------------------------------------------------------------------
 -- Saúde por rota do portal (feedback gradual; ver grafo de dependência em docs/modelo/rotas.md).
 -- ---------------------------------------------------------------------------
 CREATE TABLE saude_rotas (
