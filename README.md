@@ -4,7 +4,7 @@ Aplicação local que sincroniza as entregas de uma empresa a partir do **portal
 
 O portal **não tem API pública nem documentação**: descobrir como ele funciona faz parte do desafio. O enunciado completo está em [`desafio.md`](desafio.md).
 
-> **Status:** em construção. A fase de investigação e planejamento terminou. A construção segue a sequência de [etapas](docs/plano/etapas.md) do plano. Este README é um documento vivo e cresce a cada etapa concluída.
+> **Status.** A entrega 6b do coletor foi revisada e a etapa 7 foi validada em três baterias completas consecutivas. Veja o [resultado no diário](docs/jornada.md#25-revisão-da-6b-e-decisões-do-candidato) e a [sequência das etapas](docs/plano/etapas.md).
 
 ## Documentação
 
@@ -13,7 +13,9 @@ O portal **não tem API pública nem documentação**: descobrir como ele funcio
 | [`desafio.md`](desafio.md) | O manual do candidato (transcrição fiel do PDF): o que construir, o que entregar, como será avaliado |
 | [`docs/plano/`](docs/plano/README.md) | **O plano**, dividido por assunto: o que sabemos do portal, as decisões técnicas com o porquê de cada uma (arquitetura, sincronização, dados, interface) e a sequência de etapas. Passou por revisões críticas independentes de três modelos |
 | [`docs/modelo/`](docs/modelo/README.md) | **O modelo formal:** máquina de estados da entrega, grafo de rotas, invariantes (sincronização × domínio), princípio de paginação, modelo de carga e **registro de incertezas** |
+| [`docs/dominio.md`](docs/dominio.md) | Síntese de DDD estratégico do item 11, com a linguagem do negócio e as fronteiras entre portal, sincronização e consulta local |
 | [`docs/jornada.md`](docs/jornada.md) | **O diário:** como o raciocínio evoluiu e como foi a interação entre o candidato e a IA. Registra o que foi pedido, o que a IA errou, como os erros foram percebidos e o que cada revisão encontrou |
+| [`apps/coletor/README.md`](apps/coletor/README.md) | Como o coletor funciona e como rodar seus testes, incluindo os [cenários da etapa 7](apps/coletor/test/cenarios.test.ts) |
 | `docs/plans/` *(se necessário)* | Planos específicos de uma etapa, quando ela precisar, formando uma linha do tempo dos planejamentos |
 
 Cada pasta de `docs/` tem um `README.md` com o índice e "leia quando": quem procura uma decisão abre só o arquivo do assunto.
@@ -50,7 +52,7 @@ amostras-api/            respostas reais da API, com segredos redigidos
 packages/contratos/      schemas Zod da API do portal e hash da reconciliação
 packages/banco/          schema SQL (migrações) e migrador
 apps/portal-falso/       simulador do portal com falhas injetáveis (contingência e testes)
-apps/                    (em construção) coletor, API e interface
+apps/                    coletor, API e interface
 ```
 
 ## Comandos disponíveis hoje
@@ -66,7 +68,7 @@ pnpm verificar-amostras     # valida cada resposta real contra os schemas Zod
 cd bundle && python3 -m http.server 8080   # abrir http://localhost:8080
 ```
 
-Com Docker (o coletor ainda não sincroniza; o esqueleto sobe banco, migração, API e coletor):
+O Docker Compose sobe o banco, aplica as migrações e inicia a API, a interface e o coletor.
 
 ```bash
 make ajuda        # lista os alvos
@@ -75,4 +77,4 @@ make falso        # contingência: tudo do zero contra o portal falso, em projet
 make testar       # typecheck, amostras e testes
 ```
 
-As instruções completas para subir a aplicação do zero entram aqui quando o coletor estiver pronto.
+Com `make falso`, a interface abre em `http://localhost:3001` por padrão e o terminal acompanha os logs do coletor. O [arquivo de exemplo](.env.example) documenta os ajustes de prefixo da API, `X-RC-Client` e margem do incremental.

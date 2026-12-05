@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Stack: TypeScript everywhere (Node 24, pnpm workspace, Zod 4), so one set of Zod schemas types the collector, API, UI and fake portal. Layout: `packages/contratos` (Zod schemas, reconciliation hash), `packages/banco` (SQL migrations, migrator, connection), `apps/portal-falso` (simulator with injectable failures), `apps/coletor`, `apps/api`, `apps/web` (skeletons). Node runs `.ts` files directly (native type stripping), so imports use `.ts` extensions and only erasable TS syntax is allowed (no enums or namespaces).
+Stack: TypeScript everywhere (Node 24, pnpm workspace, Zod 4), so one set of Zod schemas types the collector, API, UI and fake portal. Layout: `packages/contratos` (Zod schemas, reconciliation hash), `packages/banco` (SQL migrations, migrator, connection), `apps/portal-falso` (simulator with injectable failures), `apps/coletor`, `apps/api`, `apps/web`. Node runs `.ts` files directly (native type stripping), so imports use `.ts` extensions and only erasable TS syntax is allowed (no enums or namespaces).
 
 ```bash
 pnpm install
@@ -23,12 +23,12 @@ make ajuda                  # Docker targets (local, dev, falso, zerar...)
 
 ## Working agreement: decisions, journal and plan
 
-- `docs/jornada.md` is the chronological journal of the work and of the human–AI interaction (what was asked, what the AI did, what it got wrong and how that was noticed). Every relevant decision, by the user or by Claude, and every finding belongs there, so it can be defended in the live demo.
+- `docs/jornada.md` is the chronological journal of the work and of the human–AI interaction (what was asked, what the AI did, what it got wrong and how that was noticed). Every relevant decision, by the user or by Claude, and every finding belongs there, so it can be defended in the live demo. See the [collector 6b review and stage 7 validation](docs/jornada.md#25-revisão-da-6b-e-decisões-do-candidato) for the latest results.
 - **Recording rules.** Keep track of decisions and findings and record them in batches at a natural pause, as one consolidated entry (no scattered or repeated notes):
   - the user's own decisions and proposals go into `docs/jornada.md` **without asking**;
   - Claude's decisions and findings: list them and **ask** before recording them in `docs/jornada.md`;
   - consolidating anything into `docs/plano/` always requires **asking**.
-- `docs/plano/` holds the consolidated plan, one file per subject (portal knowledge, architecture, sync, data, interface, steps by dependency, never by calendar day). `docs/modelo/` holds the formal model, including `incertezas.md` (the uncertainty register and its decision rule). Each folder's `README.md` is an index with "read when": open the index, then only the file you need. `docs/plans/` may hold step-specific plans if a step needs one.
+- `docs/plano/` holds the consolidated plan, one file per subject (portal knowledge, architecture, sync, data, interface, steps by dependency, never by calendar day). `docs/modelo/` holds the formal model, including `incertezas.md` (the uncertainty register and its decision rule). `docs/plans/` may hold step-specific plans. Find the relevant index or file in the [README documentation map](README.md#documentação).
 - Sync vs domain: the collector only checks sync-fidelity invariants (group S in `docs/modelo/invariantes.md`); business judgments (odd values, odd status transitions) belong to a domain layer, not to sync.
 - Agents: never use the Fable model unless the user orders it; choose model and effort proportional to the task.
 - **Machine resources** (8 cores, 16 GB, shared with other projects' containers): whoever runs tests, builds or long simulations (Claude or an agent) monitors memory and CPU before and during the run (`free -m` available column, `uptime` load average, `docker stats --no-stream`). If available memory drops below ~2 GB or the 1-minute load stays above ~12, pause and reduce: fewer parallel runs (`node --test --test-concurrency=2`, one file at a time), smaller fake-portal volumes, no simultaneous Docker builds. Stop your own idle containers and background processes; never touch containers you did not start. Every agent prompt that involves tests includes this rule, and the agent reports the peaks it saw.

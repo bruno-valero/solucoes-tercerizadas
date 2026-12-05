@@ -1,6 +1,6 @@
 # Dados e validação
 
-O schema do banco está em [`packages/banco/migracoes/0001_inicial.sql`](../../packages/banco/migracoes/0001_inicial.sql); os schemas Zod do portal, em [`packages/contratos/src/portal.ts`](../../packages/contratos/src/portal.ts).
+O schema do banco está nas [migrações SQL](../../packages/banco/migracoes/). Os schemas Zod do portal ficam em [`packages/contratos/src/portal.ts`](../../packages/contratos/src/portal.ts).
 
 | Decisão | Motivo |
 |---|---|

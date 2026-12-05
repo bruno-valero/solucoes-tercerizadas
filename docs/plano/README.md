@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 9 — 2026-12-05 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
+Revisão 11 — 2026-12-05 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
 
 ## Contexto e prazos
 
@@ -17,7 +17,7 @@ Tudo deve ser revisado e entendido pelo candidato: na demo, ele precisa explicar
 | [`arquitetura.md`](arquitetura.md) | Arquitetura, bibliotecas, Docker Compose e Makefile | ao mexer em infraestrutura, Docker ou Makefile |
 | [`sincronizacao.md`](sincronizacao.md) | Sessão e conta, escalonador e limitador, fase A, incremental, histórico, reconciliação | nas etapas do coletor (6, 7, 9) |
 | [`dados.md`](dados.md) | Validação, gravação, sincronização × domínio, segredos | no coletor e na API |
-| [`interface.md`](interface.md) | Lista, detalhe, atualização automática, página Sincronização | na etapa 10 |
+| [`interface.md`](interface.md) | Lista, detalhe, atualização automática, Sincronização e painel próprio | nas etapas 10 e 10a |
 
 Documentos relacionados:
 - [`../modelo/`](../modelo/README.md): o modelo formal (estados, rotas, invariantes, paginação, carga, **registro de incertezas**);
@@ -38,3 +38,5 @@ Documentos relacionados:
 | 7 | Fechamento do ponto de controle 1 |
 | 8 | Divisão em pastas; registro de incertezas; invariantes separadas em sincronização × domínio; auditoria de redundâncias e contradições |
 | 9 | Coletor em duas entregas (6a; 6b com a etapa 7) e revisão dos três modelos a cada entrega |
+| 10 | Decisões do candidato após a revisão da 6b e critério de aceite da etapa 7. Ver [diário](../jornada.md#25-revisão-da-6b-e-decisões-do-candidato) |
+| 11 | Complemento de interface pedido pelo candidato após testar a aplicação. Ver [diário](../jornada.md#27-uso-da-interface-durante-a-sincronização) |
