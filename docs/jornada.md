@@ -124,6 +124,7 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
   - **SQL puro com postgres.js**, sem Prisma;
   - **`node:test`**;
   - **Makefile**.
+- **Decisão do candidato sobre o processo:** a IA propôs não fazer mais uma rodada de análise sobre as bibliotecas, porque o retorno estava caindo, e passar a usar os três modelos como **revisão independente de código em cada ponto de controle**. O candidato aceitou.
 - **Nova regra do candidato para o registro:** as decisões dele vão para a jornada sem a IA perguntar, agrupadas numa entrada; as decisões e achados da IA continuam pedindo autorização. A regra foi escrita no `CLAUDE.md` sem redundância, reescrevendo o item que já existia.
 - **Modelo formal (`docs/modelo.md`):**
   - máquina de estados;

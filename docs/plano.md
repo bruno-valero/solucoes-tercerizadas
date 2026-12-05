@@ -99,6 +99,32 @@ Esse princípio corrige dois erros das revisões anteriores:
 | Compose com Postgres (com healthcheck) e **uma imagem da aplicação**. Um serviço `migrar` roda uma vez e os demais dependem dele. `api` serve a API e a interface estática. `coletor` roda isolado, com **uma única instância** garantida por `pg_advisory_lock` | Menos peças; sem corrida de migrações; sem dois coletores com duas sessões |
 | Portal falso mínimo, com o mesmo código em dois modos: servidor executável e servidor in-process nos testes. Fixtures = respostas reais. Gerador de milhares de entregas pela máquina de estados. Falhas injetáveis: 429, 503 HTML, 401, lentidão, JSON truncado, campo novo, `liberado=false`, `encerrado=true`, remoção, data retroativa, data futura, mudança sem ocorrência. Serve o `bundle/` versionado | Testar sem tráfego observado e cobrir os cenários de correção. É também a **contingência da demo** (`PORTAL_URL` apontando para o falso, documentado com honestidade no README) caso o acesso esteja fechado |
 
+### Bibliotecas e execução (etapa 2b, revisada por Haiku × Sonnet × Opus)
+
+| Parte | Escolha | Motivo |
+|---|---|---|
+| Banco | PostgreSQL 17 + **postgres.js** + **SQL puro** | Upsert condicional, transação e `pg_advisory_lock` (numa conexão reservada, `sql.reserve()`) ficam explícitos e defensáveis. **Prisma rejeitado** por unanimidade: lock por conexão contra pool, upsert sem condição, SQL escondido nos pontos centrais, risco no build |
+| Migrações | Arquivos `.sql` numerados + migrador próprio (tabela de controle) no serviço `migrar` | Sem CLI extra na imagem; fácil de explicar |
+| Testes | **`node:test`** nativo | Mesmo runtime de produção (`.ts` direto no Node 24), sem dependência |
+| API | **Fastify** + `@fastify/static` (serve a interface); validação com os schemas Zod diretamente, sem type-provider | Leve; um processo serve API e interface |
+| Interface | **React + Vite + TanStack Query**, sem roteador pesado | `refetchInterval` dá o polling pronto; build estático num estágio do Dockerfile multi-stage |
+| Postgres | Serviço no Compose, healthcheck, **porta do host diferente de 5432** | `migrar` e os demais dependem dele; evita conflito com Postgres local |
+| Subir o projeto | **Makefile fino sobre o `docker compose`**; o README mostra também os comandos `docker compose` equivalentes | Poucos comandos para a demo, sem depender de `make` (ausente no Windows) |
+
+Alvos do Makefile:
+
+| Alvo | O que faz |
+|---|---|
+| `make local` | Sobe **tudo** no Docker (build, banco, migração, API, coletor) e mostra os logs. Caminho da demo |
+| `make dev` | Só o Postgres no Docker; API, coletor e interface no host, com recarga automática |
+| `make zerar` | Apaga a base **e a sessão salva** (o próximo início gasta um login) |
+| `make do-zero` | `zerar` + build sem cache + `local`: ensaio cronometrado |
+| `make logs` / `make parar` | Logs do coletor / para os serviços mantendo os dados |
+| `make testar` | Typecheck, validação das amostras e testes |
+| `make falso` | Sobe contra o portal falso (contingência da demo) |
+
+Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não copiar `.env.example` por cima de um `.env` existente.
+
 ### Sessão e conta
 
 | Decisão | Motivo |
@@ -153,11 +179,12 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 |---|---|---|
 | 1 | `git init` com checagem de segredos; diário (`docs/jornada.md`), atualizado em tempo real a partir daqui | — |
 | 2 | Lote de validação no portal ✅ | 1 |
-| 2b | **Escolha de bibliotecas e da forma de subir o projeto**, revisada por Haiku × Sonnet × Opus. Opções: SQL puro + postgres.js × **Prisma** (ORM e migrações); `node:test` × **Vitest**; Fastify; React + Vite + TanStack Query; Postgres no Docker; **Makefile** com `make local` subindo tudo | 2 |
+| 2b | Escolha de bibliotecas e da forma de subir o projeto, revisada por Haiku × Sonnet × Opus ✅ (ver "Bibliotecas e execução") | 2 |
 | 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única, Makefile | 2b |
-| 4 | `docs/modelo.md` curto (máquina de estados, invariantes, modelo de carga), limitado a pouco tempo | 2 (paralelo a 3) |
+| 4 | `docs/modelo.md`: máquina de estados, invariantes, modelo de carga ✅ | 2 |
+| 4b | **Schema do banco** (migração SQL inicial): contrato entre coletor e API | 4 (paralelo a 3 e 5) |
 | 5 | Portal falso mínimo, com gerador de volume | 2 |
-| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 3, 5 |
+| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 3, 4b, 5 |
 | 7 | **Testes de cenário** no portal falso: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada), conferir que **base = portal** | 6 |
 | 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir duração da carga, atraso de visibilidade, comportamento do limite e da sessão; reconciliação em **modo observação**; reler ~10 entregas após ~30 min | 7 |
 | 9 | Reconciliação completa; ajustes a partir das medições | 8 |
@@ -166,6 +193,11 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 | 12 | README (com seção explícita **"como descobri o funcionamento do portal"**, vinda de `jornada.md`), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 |
 | 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 |
 | 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 |
+
+**Revisão independente em cada ponto de controle.** Ao fim de cada ponto abaixo, o código é revisado por três agentes (Haiku × Sonnet × Opus), sem o contexto da conversa, com o mesmo prompt; as conclusões são comparadas antes de seguir:
+1. onda 1 (etapas 3, 4b e 5);
+2. núcleo do coletor e testes de cenário (etapas 6 e 7) — **o mais importante**;
+3. API e interface (etapa 10).
 
 **Orçamento de cargas completas no portal real:**
 - 1 na etapa 8;
