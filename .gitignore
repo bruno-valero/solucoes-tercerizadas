@@ -6,3 +6,7 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Cópias de trabalho dos agentes e configurações locais do Claude Code
+.claude/worktrees/
+.claude/settings.local.json
