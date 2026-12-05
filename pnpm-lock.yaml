@@ -8,6 +8,19 @@ importers:
 
   .: {}
 
+  apps/portal-falso:
+    dependencies:
+      '@rotacerta/contratos':
+        specifier: workspace:*
+        version: link:../../packages/contratos
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.4
+        version: 24.19.4
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/contratos:
     dependencies:
       zod:
