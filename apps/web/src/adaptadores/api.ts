@@ -5,6 +5,7 @@ import {
   ListaEntregasApi,
   PainelApi,
   PedidoAtualizacaoApi,
+  PedidoReconciliacaoApi,
   SincronizacaoApi,
   StatusApi,
   type ParametrosListaApi,
@@ -61,6 +62,14 @@ export const buscarEntrega = (codigo: string) => pedir(`/api/entregas/${encodeUR
 /** `Content-Type: application/json` é exigido pela API (obriga o navegador a um preflight em pedidos de outra origem). */
 export const pedirAtualizacao = (codigo: string) =>
   pedir(`/api/entregas/${encodeURIComponent(codigo)}/atualizar`, PedidoAtualizacaoApi, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+
+/** Pede uma varredura de reconciliação; o coletor a começa no próximo passo (a API só grava o pedido). */
+export const pedirReconciliacao = () =>
+  pedir("/api/reconciliar", PedidoReconciliacaoApi, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: "{}",

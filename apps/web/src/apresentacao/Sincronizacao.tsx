@@ -9,6 +9,7 @@ import { AjudaDaSincronizacao, SeloDeSincronizacao, type EstadoDaSincronizacao }
 import { AlertasDaSincronizacao } from "./AlertasDaSincronizacao.tsx";
 import { HistoricosDaSincronizacao } from "./HistoricosDaSincronizacao.tsx";
 import { OrigemDoDado } from "./OrigemDoDado.tsx";
+import { ReconciliacaoDaSincronizacao } from "./ReconciliacaoDaSincronizacao.tsx";
 import "./sincronizacao.css";
 
 const MODOS: Record<string, EstadoDaSincronizacao> = {
@@ -103,11 +104,6 @@ export function Sincronizacao() {
           <dl>
             <Linha rotulo="Iniciada" valor={formatarDataHora(d.carga.iniciada_em)} />
             <Linha rotulo="Passada complementar" valor={d.carga.complementar ? "Sim" : "Não"} />
-            <Linha
-              rotulo={<AjudaDaSincronizacao rotulo="Última reconciliação" explicacao="Última conferência registrada entre as entregas da base e as informações do portal." />}
-              valor={<Momento instante={d.reconciliacao.ultima_em} agora={agora} />}
-            />
-            <Linha rotulo="Varredura em andamento" valor={d.reconciliacao.varredura_iniciada_em ? `desde ${formatarDataHora(d.reconciliacao.varredura_iniciada_em)}, posição ${formatarInteiro(d.reconciliacao.varredura_offset)}${d.reconciliacao.varredura_teve_erro ? " (com erro)" : ""}` : "nenhuma"} />
           </dl>
         </div>
 
@@ -144,6 +140,8 @@ export function Sincronizacao() {
           )}
         </div>
       </div>
+
+      <ReconciliacaoDaSincronizacao agora={agora} />
 
       <HistoricosDaSincronizacao pendentes={d.historicos_pendentes} fila={d.fila} />
 
@@ -206,7 +204,7 @@ export function Sincronizacao() {
           </table>
         </div>
         {d.contagem.divergente_ciclos > 0 && (
-          <p className="discreto">Ciclos consecutivos com divergência: {formatarInteiro(d.contagem.divergente_ciclos)}.</p>
+          <p className="discreto">Varreduras seguidas com a mesma divergência: {formatarInteiro(d.contagem.divergente_ciclos)}. O alerta abre na segunda.</p>
         )}
       </section>
 

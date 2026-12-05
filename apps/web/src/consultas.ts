@@ -7,9 +7,12 @@ import { agoraServidor, registrarRelogioServidor } from "./formato.ts";
 /** Atualização automática: entre 3 e 5 s, como pede o desafio ("tempo próximo ao real"). */
 export const INTERVALO_MS = 4_000;
 
+/** Chave da consulta da sincronização (quem atualiza o cache a partir de outra resposta usa esta). */
+export const CHAVE_SINCRONIZACAO = ["sincronizacao"] as const;
+
 export function useSincronizacao() {
   const consulta = useQuery({
-    queryKey: ["sincronizacao"],
+    queryKey: CHAVE_SINCRONIZACAO,
     queryFn: buscarSincronizacao,
     refetchInterval: INTERVALO_MS,
   });

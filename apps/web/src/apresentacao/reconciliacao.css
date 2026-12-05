@@ -1,0 +1,106 @@
+/* Bloco "Reconciliação" da página Sincronização. */
+.sinc-reconciliacao-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.sincronizacao .sinc-reconciliacao-topo h2 {
+  margin: 0;
+}
+
+.sinc-reconciliar {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border-color: var(--destaque);
+  background: var(--destaque-fundo);
+  color: var(--destaque);
+  font-weight: 650;
+}
+
+.sinc-reconciliar:disabled {
+  border-color: var(--borda);
+  background: var(--fundo);
+  color: var(--texto-suave);
+  cursor: not-allowed;
+}
+
+.sinc-reconciliacao-mensagem {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--sinc-tom, var(--borda));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--superficie), var(--fundo) 45%);
+  overflow-wrap: anywhere;
+}
+
+.sinc-reconciliacao-mensagem[data-tom="info"] { --sinc-tom: var(--destaque); }
+.sinc-reconciliacao-mensagem[data-tom="alerta"] { --sinc-tom: var(--alerta); }
+.sinc-reconciliacao-mensagem[data-tom="erro"] { --sinc-tom: var(--erro); }
+.sinc-reconciliacao-mensagem[data-tom="ok"] { --sinc-tom: var(--ok); }
+
+.sinc-reconciliacao-corpo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.sinc-reconciliacao-bloco {
+  min-width: 0;
+}
+
+.sinc-reconciliacao-bloco h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+.sinc-reconciliacao-bloco p {
+  margin: 0 0 0.35rem;
+}
+
+.sinc-reconciliacao-etapa {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+  font-weight: 600;
+}
+
+.sinc-reconciliacao-numero {
+  padding: 0.08rem 0.48rem;
+  border-radius: 5px;
+  background: var(--destaque-fundo);
+  color: var(--destaque);
+  font-size: 0.8rem;
+}
+
+.sinc-reconciliacao-resumo {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sinc-reconciliacao-resumo li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.sinc-reconciliacao-resumo li::before {
+  content: "";
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--sinc-tom, var(--texto-suave));
+  translate: 0 -0.08em;
+}
+
+.sinc-reconciliacao-resumo [data-tom="ok"] { --sinc-tom: var(--ok); }
+.sinc-reconciliacao-resumo [data-tom="info"] { --sinc-tom: var(--destaque); }
+.sinc-reconciliacao-resumo [data-tom="alerta"] { --sinc-tom: var(--alerta); }
