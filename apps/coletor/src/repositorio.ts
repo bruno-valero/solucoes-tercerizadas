@@ -14,7 +14,9 @@
  * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista ≠ última guardada;
  * - `atualizado_em` que regride na lista NÃO é aplicado: pede-se o detalhe (prioridade 1). Se o detalhe
  *   confirmar, o portal vence (o detalhe é aplicado como estado) e o log e um alerta registram;
- * - histórico substituído por inteiro, na mesma transação da entrega;
+ * - histórico substituído por inteiro, na mesma transação da entrega, SEMPRE em ordem cronológica
+ *   (`ordenarHistorico`: a ordem é nossa; receber fora de ordem é só log e contador, nunca alerta);
+ * - I8 (`historico_reescrito`): só quando um evento guardado SUMIU do histórico novo;
  * - ausência (etapa 9): só a reconciliação marca `ausente_no_portal`; QUALQUER leitura que devolva a
  *   entrega (lista, inclusive no caminho de regressão, ou detalhe 200) limpa a marca e resolve o
  *   alerta `ausente:<código>`.
@@ -127,18 +129,46 @@ function chaveOcorrencia(o: unknown): string | null {
   return JSON.stringify([x.tipo ?? null, x.descricao ?? null, x.local ?? null, x.ocorrido_em ?? null]);
 }
 
-/** Reconhece o mesmo histórico vindo do mais recente para o registro inicial. */
-function cronologicoSeInvertido<T>(itens: readonly T[], criadoMs: number | null, ultimaDoResumo?: unknown): readonly T[] {
-  const eventos = itens as readonly (Partial<Ocorrencia> | null)[];
-  const primeiro = eventos[0];
-  const ultimo = eventos.at(-1);
-  if (itens.length < 2 || primeiro?.tipo === "entrega_registrada" || ultimo?.tipo !== "entrega_registrada" ||
-      criadoMs === null || Date.parse(ultimo.ocorrido_em ?? "") !== criadoMs) return itens;
-  if (ultimaDoResumo !== undefined && chaveOcorrencia(primeiro) !== chaveOcorrencia(ultimaDoResumo)) return itens;
+/** Como o histórico chegou do portal, em relação à ordem cronológica por `ocorrido_em`. */
+export type OrdemRecebida = "cronologica" | "invertida" | "misturada";
 
-  const tempos = eventos.map((evento) => Date.parse(evento?.ocorrido_em ?? ""));
-  const decrescente = tempos.every((tempo, i) => Number.isFinite(tempo) && (i === 0 || tempo <= tempos[i - 1]!));
-  return decrescente ? itens.toReversed() : itens;
+/**
+ * Ordem do histórico (decisão do candidato): a ordem é responsabilidade NOSSA, não do portal. O
+ * coletor guarda sempre em ordem cronológica por `ocorrido_em`, com desempate estável pela ordem
+ * recebida; uma sequência inteira não crescente (com ao menos uma queda) é desinvertida antes, para
+ * os empates não ficarem trocados. Receber fora de ordem não é erro do portal nem mudança técnica:
+ * só log e contador (`historicos_reordenados`).
+ */
+export function ordenarHistorico<T>(itens: readonly T[]): { historico: readonly T[]; ordem: OrdemRecebida } {
+  const tempo = (o: T) => {
+    const t = Date.parse((o as Partial<Ocorrencia> | null)?.ocorrido_em ?? "");
+    return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
+  };
+  const tempos = itens.map(tempo);
+  const crescente = tempos.every((t, i) => i === 0 || t >= tempos[i - 1]!);
+  if (crescente) return { historico: itens, ordem: "cronologica" };
+  const invertida = tempos.every((t, i) => i === 0 || t <= tempos[i - 1]!);
+  const base = invertida ? itens.toReversed() : itens;
+  // Array.prototype.sort é estável: empates ficam na ordem recebida (desinvertida).
+  const historico = base.map((o, i) => ({ o, i, t: tempo(o) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.o);
+  return { historico, ordem: invertida ? "invertida" : "misturada" };
+}
+
+/** Chaves (4 campos) que estavam em `antes` e faltam em `depois`, contando repetições. */
+function eventosQueSumiram(antes: readonly unknown[], depois: readonly unknown[]): string[] {
+  const restantes = new Map<string, number>();
+  for (const o of depois) {
+    const k = chaveOcorrencia(o) ?? "null";
+    restantes.set(k, (restantes.get(k) ?? 0) + 1);
+  }
+  const sumiram: string[] = [];
+  for (const o of antes) {
+    const k = chaveOcorrencia(o) ?? "null";
+    const n = restantes.get(k) ?? 0;
+    if (n > 0) restantes.set(k, n - 1);
+    else sumiram.push(k);
+  }
+  return sumiram;
 }
 
 interface Existente extends Tipadas {
@@ -336,6 +366,8 @@ export interface ResultadoDetalhe {
   alertas: string[];
   /** Estava marcada como ausente no portal; o detalhe 200 limpou a marca. */
   reapareceu: boolean;
+  /** Ordem em que o portal mandou o histórico (o guardado é sempre cronológico). */
+  ordemRecebida: OrdemRecebida;
 }
 
 /**
@@ -371,7 +403,7 @@ export async function gravarDetalhe(
   }
   const codigo = v.codigo;
   const atualizadoMs = v.atualizadoMs;
-  const historico = cronologicoSeInvertido(ocorrencias as Ocorrencia[], v.criadoMs, v.novas.ultima_ocorrencia ?? null);
+  const { historico, ordem: ordemRecebida } = ordenarHistorico(ocorrencias as Ocorrencia[]);
 
   return sql.begin(async (tx) => {
     const existente = await lerExistente(tx, codigo);
@@ -393,7 +425,7 @@ export async function gravarDetalhe(
       provisoria = true;
     } else if (existente.atualizado_em && atualizadoMs < existente.atualizado_em.getTime()) {
       if (regressaoEm?.getTime() !== atualizadoMs) {
-        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu };
+        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu, ordemRecebida };
       }
       // A lista e o detalhe concordam sobre o timestamp regressivo.
       await tx`update entregas set atualizado_em = ${new Date(atualizadoMs)} where codigo_rastreio = ${codigo}`;
@@ -439,27 +471,23 @@ export async function gravarDetalhe(
       await registrarAlerta(tx, chave, tipo, detalhes, codigo);
       alertas.push(chave);
     };
-    // I8 (o novo começa com o antigo), comparando os dois em ordem cronológica: corrigir a ordem
-    // armazenada por uma versão anterior, ou receber o histórico invertido, não é reescrita do portal.
-    let reescrito = false;
+    // Ordem recebida fora da cronológica: só contador (o log fica com quem chama). Nunca alerta.
+    if (ordemRecebida !== "cronologica") {
+      await tx`update estado_coletor set contadores = contadores || jsonb_build_object('historicos_reordenados',
+        coalesce((contadores ->> 'historicos_reordenados')::bigint, 0) + 1) where id = 1`;
+    }
+    // I8 redefinida: só é reescrita se um evento que tínhamos (os 4 campos) SUMIU do histórico novo.
+    // Inserção no meio (retroativa) e reordenação não são reescrita.
     if (mudouHistorico && anteriores.length > 0) {
-      const antesCronologico = cronologicoSeInvertido(anteriores, existente?.criado_em?.getTime() ?? v.criadoMs).map(chaveOcorrencia);
-      if (antesCronologico.some((chave, i) => chave !== chavesDepois[i])) {
-        reescrito = true;
+      const sumiram = eventosQueSumiram(anteriores, historico);
+      if (sumiram.length > 0) {
         await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", {
+          criterio: "evento_sumiu",
           antes: anteriores.length,
           depois: historico.length,
-          criterio: "ordem_cronologica",
+          sumiram: sumiram.slice(0, 5).map((k) => truncar(k, 200)),
         }); // I8
       }
-    }
-    // Falso positivo legado: antes da inversão (jornada 27), um histórico que o portal passou a mandar
-    // em ordem decrescente era comparado como veio e abria historico_reescrito. Esses alertas não têm
-    // `criterio`. Se o portal ainda manda esta entrega invertida e a releitura não acha reescrita,
-    // o alerta era efeito da ordem: resolve. Alertas abertos com o critério atual ficam abertos.
-    if (historico !== ocorrencias && !reescrito) {
-      await tx`update alertas set resolvido_em = now()
-        where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null and not (detalhes ? 'criterio')`;
     }
     const resolvidos: string[] = [];
     const primeira = historico[0];
@@ -468,14 +496,9 @@ export async function gravarDetalhe(
     } else if (primeira) {
       resolvidos.push(`historico_inicio:${codigo}`);
     }
-    const tempos = historico.map((o) => Date.parse(o.ocorrido_em));
-    const foraDeOrdem = tempos.some((t, i) => i > 0 && t < (tempos[i - 1] as number));
-    const ultimaDifere = historico.length > 0 && chaveOcorrencia(historico.at(-1)) !== chaveOcorrencia(semHistorico.ultima_ocorrencia);
-    if (foraDeOrdem || ultimaDifere) {
-      await alertar(`historico_ordem:${codigo}`, "historico_ordem", { fora_de_ordem: foraDeOrdem, ultima_difere: ultimaDifere }); // I3
-    } else if (historico.length > 0) {
-      resolvidos.push(`historico_ordem:${codigo}`);
-    }
+    // `historico_ordem` deixou de ser alerta (a ordem é nossa); a última ocorrência ordenada diferente
+    // da `ultima_ocorrencia` da lista continua marcando o histórico como pendente (pendenteDe).
+    resolvidos.push(`historico_ordem:${codigo}`);
     if (resolvidos.length > 0) {
       await tx`update alertas set resolvido_em = now() where chave = any(${tx.array(resolvidos)}) and resolvido_em is null`;
     }
@@ -492,7 +515,7 @@ export async function gravarDetalhe(
         historico_pendente = ${pendente},
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${codigo}`;
-    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu };
+    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu, ordemRecebida };
   });
 }
 

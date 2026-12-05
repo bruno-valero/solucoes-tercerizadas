@@ -236,8 +236,28 @@ export class Sincronizador {
     };
     if (l.fase_a_concluida) this.#log("carga", "carga inicial já concluída: seguindo com o incremental e a fila");
     else if (l.fase_a_iniciada_em) this.#log("carga", `retomando a carga inicial no offset ${fmt(l.fase_a_offset)} (varredura ${l.varredura_id})`);
+    await this.#limparAlertasDeOrdem();
     if (this.#v.etapa) {
       this.#log("reconciliacao", `retomando a varredura ${this.#v.id} (etapa ${this.#v.etapa}${this.#v.etapa === "lendo" ? `, offset ${fmt(this.#v.offset)}` : ""})`);
+    }
+  }
+
+  /**
+   * Regra de ordem do histórico (decisão do candidato): a ordem é nossa, não alerta. Resolve os alertas
+   * `historico_ordem` (não existem mais) e os `historico_reescrito` abertos pela regra antiga (sem
+   * `criterio: "evento_sumiu"`): eles não podem ser reavaliados sem o histórico de então, e a regra
+   * antiga alertava reordenação e inserção no meio (os 33 do banco real eram da inversão).
+   */
+  async #limparAlertasDeOrdem(): Promise<void> {
+    const r = await this.#sql<{ tipo: string; n: number }[]>`
+      with resolvidos as (
+        update alertas set resolvido_em = now()
+        where resolvido_em is null and (tipo = 'historico_ordem'
+          or (tipo = 'historico_reescrito' and coalesce(detalhes ->> 'criterio', '') <> 'evento_sumiu'))
+        returning tipo)
+      select tipo, count(*) as n from resolvidos group by tipo`;
+    for (const { tipo, n } of r) {
+      this.#log("gravacao", `${n} alerta(s) ${tipo} da regra antiga resolvido(s): a ordem do histórico é nossa; reescrita = evento que sumiu`);
     }
   }
 
@@ -498,6 +518,9 @@ export class Sincronizador {
         varreduraId: this.#v.etapa === "candidatas" ? this.#v.id : null,
       });
       if (g.reapareceu) this.#log("reconciliacao", `${codigo} reapareceu no portal (detalhe 200): marca de ausente removida`);
+      if (g.ordemRecebida !== "cronologica" && g.ocorrencias > 0) {
+        this.#log("gravacao", `${codigo}: histórico recebido fora da ordem cronológica (${g.ordemRecebida === "invertida" ? "invertido" : "misturado"}); guardado em ordem`);
+      }
       await this.#vigia?.normal("detalhe").catch(() => {});
       if (g.pendente) {
         await this.#fila.adiar(item, 5_000);
