@@ -358,3 +358,41 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
   - **Verificado pela IA no Docker:** o Postgres foi reiniciado com o coletor rodando. O coletor registrou "o lock se perdeu", readquiriu a trava e continuou sem cair e sem novo login. Também foram verificados o prazo de encerramento de 40 s e o `docker stop` limpo.
   - **Para a revisão da 6b:** o tratamento que ignora um erro específico é defensável, mas delicado.
 - **Estado:** 285 testes passam. A entrega 6b, com os testes de cenário da etapa 7, começou com o mesmo agente.
+
+## 21. Ritmo por demanda, mudança técnica no portal e sonda de versões
+
+- **Pergunta do candidato: consultar o portal a cada 5–10 s não é demais?**
+  - **A IA foi ao bundle, offline:** o próprio front-end do portal recarrega a lista, o detalhe e o painel a cada **30 s**. Os 5–10 s do plano equivaliam a 3 a 6 abas abertas. São poucas requisições (cerca de 1% do limite), mas podiam chamar a atenção de quem observa o tráfego.
+  - **Ideia do candidato:** atualização **por demanda**. Quando a interface consulta a nossa API, o coletor faz uma atualização geral, respeitando um intervalo mínimo; a API responde na hora com o que já tem, e a próxima leitura traz o dado novo.
+  - **Análise da IA:** a parte de responder na hora já é como a arquitetura funciona, porque a interface sempre lê o nosso banco. Havia dois riscos:
+    - só por demanda, a base ficaria parada com a tela fechada, e o desafio pede que ela se mantenha atualizada sozinha, com os logs mostrando o coletor;
+    - a nossa interface consulta a API a cada 4 s, então uma aba aberta seria demanda contínua.
+  - **Decisão: ritmo adaptativo**, que junta as duas ideias:
+    - **~30 s em repouso**, como uma aba do portal;
+    - **~10 s** com a interface aberta (sinal gravado pela API numa tabela própria, `atividade_interface`, e lido pelo coletor) ou com mudanças nos últimos ~2 min;
+    - **nunca menos de 10 s** entre ciclos.
+  - **Por quê:** "nunca mais que ~3 abas do próprio portal" é fácil de defender, e a base continua viva sem ninguém na tela.
+- **Pergunta do candidato: existe v1 ou v3? A equipe poderia mudar a versão da API ao vivo?**
+  - **A IA esclareceu** que a proibição de usar rotas fora do front-end era uma interpretação do plano, não do enunciado. O enunciado proíbe explorar vulnerabilidades e pede um bom cliente.
+  - **Decisão do candidato:** investigar.
+  - **Resultado** (sonda mínima de 3 requisições):
+    - `/v1/entregas` e `/v3/entregas` respondem 404;
+    - **rota inexistente tem assinatura própria:** `{"detail": "Not Found"}`, sem cabeçalhos de limite, diferente do envelope de erro da aplicação (`{"erro", "mensagem"}`);
+    - não há cabeçalhos de versão nem de descontinuação.
+- **Ideia do candidato: alerta de mudança técnica.** Se o portal mudar algo estrutural, isso deve ser gravado no banco e aparecer na interface, avisando que os dados podem estar desatualizados.
+  - **Pergunta do candidato:** como distinguir isso de "rota fora do ar"?
+  - **Resposta da IA:** não comparando valores, que mudam o tempo todo, mas pela **forma** da resposta e pelo **tipo** de falha.
+    - **Indisponibilidade:** ninguém responde, ou a infraestrutura responde (rede, timeout, 5xx, 503 em HTML, 429). Passa sozinha e já é tratada como saúde da rota.
+    - **Mudança técnica:** a aplicação responde, rápida e em JSON, dizendo que o nosso jeito de pedir não vale mais (`400 cliente_nao_suportado`, `{"detail": "Not Found"}` numa rota que já funcionou, estrutura errada), **de forma persistente** (3 ciclos em ≥ 1 min, com outras rotas saudáveis).
+  - A sonda forneceu justamente a assinatura de "rota removida".
+  - **Conclusão:**
+    - alerta `mudanca_no_portal` com a evidência;
+    - faixa em todas as telas;
+    - prefixo da versão e `X-RC-Client` configuráveis por variável de ambiente;
+    - nova linha no registro de incertezas.
+
+    A detecção diz "provável", não "certeza", e a faixa pede estudo.
+- **Erro da IA:** a primeira execução da sonda enviou um login com credenciais **vazias**, porque o `.env` local não tinha `RC_LOGIN`/`RC_SENHA` e o script não conferia isso. O portal respondeu `401 credenciais_invalidas`, e uma tentativa de login foi gasta. Era o caso exato que o coletor e o Makefile já recusam; o script da IA não o recusava.
+  - **Correção:** o script recusa credenciais vazias antes de qualquer requisição.
+  - **Defeito cosmético junto:** com a senha vazia, a redação de segredos inseriu `<REDIGIDO>` entre cada caractere do arquivo salvo, que foi regenerado.
+  - **Lição:** todo script que fala com o portal real passa pelas mesmas guardas do coletor.

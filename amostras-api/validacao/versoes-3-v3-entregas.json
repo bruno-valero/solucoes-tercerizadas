@@ -1,0 +1,10 @@
+{
+  "status": 404,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 13:19:47 GMT"
+  },
+  "corpo": {
+    "detail": "Not Found"
+  }
+}

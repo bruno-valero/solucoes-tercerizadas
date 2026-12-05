@@ -26,6 +26,7 @@ Fatos **validados** ou **observados** em respostas reais. As evidências estão 
   - 429 → "Muitas consultas em sequência" (texto do bundle; nunca recebido).
   - 503 em HTML = manutenção (inferido do bundle).
   - **500 `erro_interno` intermitente** (observado): duas falhas seguidas, e a mesma consulta funcionou 90 s depois.
+- **Versões:** só existe a `/v2` das rotas de dados; `/v1` e `/v3` respondem 404 (validado, sonda de versões). **Rota inexistente** responde `{"detail": "Not Found"}`, sem cabeçalhos de limite, diferente do envelope de erro da aplicação (`{"erro", "mensagem"}`). Nenhum cabeçalho `Deprecation`/`Sunset` observado.
 - **Volume:** ver [`../modelo/carga.md`](../modelo/carga.md).
 
 ## Bom cliente
