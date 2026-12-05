@@ -1,0 +1,13 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:23:09 GMT"
+  },
+  "set_cookie_presente": true,
+  "corpo": {
+    "access_token": "<REDIGIDO>",
+    "expira_em": "2026-12-04T21:26:09-03:00",
+    "liberado": true
+  }
+}

@@ -1,0 +1,164 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:22:25 GMT",
+    "X-Ratelimit-Limit": "40",
+    "X-Ratelimit-Remaining": "39",
+    "X-Ratelimit-Reset": "2"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCXCID38FAP0",
+        "nota_fiscal": "81085",
+        "pedido_cliente": "PED-705675",
+        "destinatario": {
+          "nome": "Empório Silveira Ltda.",
+          "cidade": "Sorocaba",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 348.87,
+        "volumes": 25,
+        "valor_mercadoria": 9802.54,
+        "valor_frete": 573.17,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T21:16:15-03:00",
+        "atualizado_em": "2026-12-04T21:16:15-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T21:16:15-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC2I38VBUK9R",
+        "nota_fiscal": "333121",
+        "pedido_cliente": "PED-200476",
+        "destinatario": {
+          "nome": "Empório Porto EIRELI",
+          "cidade": "Blumenau",
+          "uf": "SC"
+        },
+        "origem": {
+          "cidade": "Goiânia",
+          "uf": "GO"
+        },
+        "peso_kg": 724.07,
+        "volumes": 9,
+        "valor_mercadoria": 23742.36,
+        "valor_frete": 1291.53,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-08",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T21:14:02-03:00",
+        "atualizado_em": "2026-12-04T21:14:02-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Goiânia/GO",
+          "ocorrido_em": "2026-12-04T21:14:02-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCL40ZEE67CY",
+        "nota_fiscal": "353720",
+        "pedido_cliente": "PED-240214",
+        "destinatario": {
+          "nome": "Comercial da Cunha Ltda.",
+          "cidade": "Salvador",
+          "uf": "BA"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 727.12,
+        "volumes": 20,
+        "valor_mercadoria": 25336.3,
+        "valor_frete": 1341.78,
+        "status": "coletada",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:42:28-03:00",
+        "atualizado_em": "2026-12-04T21:13:58-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "coleta_realizada",
+          "descricao": "Coleta realizada no remetente",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T21:13:58-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCNB0EI0YCWX",
+        "nota_fiscal": "42053",
+        "pedido_cliente": "PED-352455",
+        "destinatario": {
+          "nome": "Comercial Moraes Ltda.",
+          "cidade": "Dourados",
+          "uf": "MS"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 163.52,
+        "volumes": 3,
+        "valor_mercadoria": 35488.37,
+        "valor_frete": 1195.47,
+        "status": "em_rota_entrega",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T19:22:41-03:00",
+        "atualizado_em": "2026-12-04T21:12:53-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "saiu_para_entrega",
+          "descricao": "Objeto saiu para entrega ao destinatário",
+          "local": "Dourados/MS",
+          "ocorrido_em": "2026-12-04T21:12:53-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCTXR3FXVOHB",
+        "nota_fiscal": "835737",
+        "pedido_cliente": "PED-636765",
+        "destinatario": {
+          "nome": "Supermercado Guerra Ltda.",
+          "cidade": "São Luís",
+          "uf": "MA"
+        },
+        "origem": {
+          "cidade": "Belo Horizonte",
+          "uf": "MG"
+        },
+        "peso_kg": 292.11,
+        "volumes": 26,
+        "valor_mercadoria": 36287.16,
+        "valor_frete": 1322.3,
+        "status": "entregue",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": "2026-12-04T21:11:59-03:00",
+        "criado_em": "2026-12-04T18:56:44-03:00",
+        "atualizado_em": "2026-12-04T21:11:59-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_realizada",
+          "descricao": "Entrega realizada com sucesso",
+          "local": "São Luís/MA",
+          "ocorrido_em": "2026-12-04T21:11:59-03:00"
+        }
+      }
+    ],
+    "pagina": 2,
+    "por_pagina": 5,
+    "total": 1756,
+    "total_paginas": 352
+  }
+}

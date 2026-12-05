@@ -1,0 +1,164 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:22:32 GMT",
+    "X-Ratelimit-Limit": "40",
+    "X-Ratelimit-Remaining": "39",
+    "X-Ratelimit-Reset": "2"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCCM2S6H2P3T",
+        "nota_fiscal": "329313",
+        "pedido_cliente": "PED-603244",
+        "destinatario": {
+          "nome": "Loja Camargo Ltda.",
+          "cidade": "Vila Velha",
+          "uf": "ES"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 653.22,
+        "volumes": 18,
+        "valor_mercadoria": 4518.84,
+        "valor_frete": 658.14,
+        "status": "coletada",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:33:03-03:00",
+        "atualizado_em": "2026-12-04T21:11:32-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "coleta_realizada",
+          "descricao": "Coleta realizada no remetente",
+          "local": "Unidade Joinville/SC",
+          "ocorrido_em": "2026-12-04T21:11:32-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCDWANCCWLT6",
+        "nota_fiscal": "113779",
+        "pedido_cliente": "PED-869246",
+        "destinatario": {
+          "nome": "Casa Costa ME",
+          "cidade": "Cuiabá",
+          "uf": "MT"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 777.44,
+        "volumes": 29,
+        "valor_mercadoria": 5932.83,
+        "valor_frete": 799.94,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:16:53-03:00",
+        "atualizado_em": "2026-12-04T20:16:53-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Joinville/SC",
+          "ocorrido_em": "2026-12-04T20:16:53-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCWSFJTWPKVF",
+        "nota_fiscal": "565038",
+        "pedido_cliente": "PED-268994",
+        "destinatario": {
+          "nome": "Mercado Siqueira ME",
+          "cidade": "Piracicaba",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Belo Horizonte",
+          "uf": "MG"
+        },
+        "peso_kg": 380.85,
+        "volumes": 30,
+        "valor_mercadoria": 14894.58,
+        "valor_frete": 751.52,
+        "status": "coletada",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T19:59:59-03:00",
+        "atualizado_em": "2026-12-04T20:49:43-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "coleta_realizada",
+          "descricao": "Coleta realizada no remetente",
+          "local": "Unidade Belo Horizonte/MG",
+          "ocorrido_em": "2026-12-04T20:49:43-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC3S6M8D5UA2",
+        "nota_fiscal": "682282",
+        "pedido_cliente": "PED-892372",
+        "destinatario": {
+          "nome": "Materiais de Construção Souza Ltda.",
+          "cidade": "Maringá",
+          "uf": "PR"
+        },
+        "origem": {
+          "cidade": "Belo Horizonte",
+          "uf": "MG"
+        },
+        "peso_kg": 704.24,
+        "volumes": 4,
+        "valor_mercadoria": 58302.91,
+        "valor_frete": 2312.48,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T19:58:43-03:00",
+        "atualizado_em": "2026-12-04T20:36:07-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Belo Horizonte/MG",
+          "ocorrido_em": "2026-12-04T20:36:07-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCKZ9PJVXEA2",
+        "nota_fiscal": "788551",
+        "pedido_cliente": "PED-592998",
+        "destinatario": {
+          "nome": "Casa Pimenta ME",
+          "cidade": "Campina Grande",
+          "uf": "PB"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 572.84,
+        "volumes": 16,
+        "valor_mercadoria": 27349.43,
+        "valor_frete": 1278.75,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-09",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T19:57:57-03:00",
+        "atualizado_em": "2026-12-04T19:57:57-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Joinville/SC",
+          "ocorrido_em": "2026-12-04T19:57:57-03:00"
+        }
+      }
+    ],
+    "pagina": 2,
+    "por_pagina": 5,
+    "total": 1756,
+    "total_paginas": 352
+  }
+}

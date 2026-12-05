@@ -1,0 +1,11 @@
+{
+  "status": 200,
+  "headers": {
+    "Date": "Sat, 05 Dec 2026 00:21:38 GMT"
+  },
+  "corpo": {
+    "access_token": "<REDIGIDO>",
+    "expira_em": "2026-12-04T21:24:38-03:00",
+    "liberado": true
+  }
+}

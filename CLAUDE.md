@@ -18,6 +18,13 @@ pnpm verificar-amostras     # validates every amostras-api/*.json against the Zo
 - `bundle/`: offline copy of the portal's front-end (React SPA, `portal-web/3.4.1`): HTML, JS, CSS, fonts. Serve with `cd bundle && python3 -m http.server 8080`; API calls then hit localhost, never the real portal. Analyze the JS here instead of requesting the portal.
 - `amostras-api/`: real API responses (status, headers, body) captured from the portal, with tokens and the submission link redacted as `<REDIGIDO>`.
 
+## Working agreement: decisions, journal and plan
+
+- `docs/jornada.md` is the chronological journal of the work and of the human–AI interaction (what was asked, what the AI did, what it got wrong and how that was noticed). Every relevant decision, by the user or by Claude, and every finding belongs there, so it can be defended in the live demo.
+- **Ask before writing.** As decisions and findings accumulate, keep track of them and, at a natural pause, list them and ask the user whether to record them in `docs/jornada.md` and whether to consolidate them into `docs/plano.md`. Do not edit either file silently.
+- `docs/plano.md` holds the consolidated plan (knowledge about the portal, decisions with their reasons, ordered steps by dependency, never by calendar day). `docs/plans/` may hold step-specific plans if a step needs one.
+- Agents: never use the Fable model unless the user orders it; choose model and effort proportional to the task.
+
 ## What is being built
 
 A **local** application that integrates with the RotaCerta Logística shipper portal (`https://rotacerta.solucoesterceirizadas.com.br`). It has three parts:

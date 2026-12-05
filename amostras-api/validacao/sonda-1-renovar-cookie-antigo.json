@@ -1,0 +1,10 @@
+{
+  "status": 401,
+  "headers": {
+    "Date": "Sat, 05 Dec 2026 00:21:35 GMT"
+  },
+  "corpo": {
+    "erro": "sessao_invalida",
+    "mensagem": "Sessão inválida. Faça login novamente."
+  }
+}

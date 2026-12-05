@@ -1,0 +1,48 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:23:05 GMT",
+    "X-Ratelimit-Limit": "40",
+    "X-Ratelimit-Remaining": "39",
+    "X-Ratelimit-Reset": "2"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCXCID38FAP0",
+        "nota_fiscal": "81085",
+        "pedido_cliente": "PED-705675",
+        "destinatario": {
+          "nome": "Empório Silveira Ltda.",
+          "cidade": "Sorocaba",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 348.87,
+        "volumes": 25,
+        "valor_mercadoria": 9802.54,
+        "valor_frete": 573.17,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T21:16:15-03:00",
+        "atualizado_em": "2026-12-04T21:16:15-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T21:16:15-03:00"
+        }
+      }
+    ],
+    "pagina": 1,
+    "por_pagina": 1,
+    "total": 1756,
+    "total_paginas": 1756
+  }
+}

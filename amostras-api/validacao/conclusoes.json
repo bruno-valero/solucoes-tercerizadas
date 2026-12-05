@@ -1,0 +1,101 @@
+{
+  "x_rc_client_proprio": "recusado: 400 cliente_nao_suportado (inclusive em /auth/*)",
+  "renovar_rotaciona_cookie": {
+    "set_cookie_presente": true,
+    "rc_rt_mudou": true
+  },
+  "ordem_-atualizado_em": {
+    "decrescente": true,
+    "crescente": false,
+    "empates": 0
+  },
+  "ordem_-criado_em": {
+    "decrescente": true,
+    "crescente": false,
+    "empates": 0
+  },
+  "atualizado_desde": {
+    "fronteira": "2026-12-04T21:14:02-03:00",
+    "codigo_fronteira": "RC2I38VBUK9R",
+    "iso_com_fuso": {
+      "valor_enviado": "2026-12-04T21:14:02-03:00",
+      "total": 7,
+      "primeiro_atualizado_em": "2026-12-04T21:14:02-03:00",
+      "fronteira_incluida": true,
+      "todos_>=_fronteira": true,
+      "ordem": {
+        "decrescente": false,
+        "crescente": true,
+        "empates": 0
+      }
+    },
+    "sem_fuso": {
+      "valor_enviado": "2026-12-04T21:14:02",
+      "total": 7,
+      "primeiro_atualizado_em": "2026-12-04T21:14:02-03:00",
+      "fronteira_incluida": true,
+      "todos_>=_fronteira": true,
+      "ordem": {
+        "decrescente": false,
+        "crescente": true,
+        "empates": 0
+      }
+    },
+    "utc_z": {
+      "valor_enviado": "2026-12-05T00:14:02Z",
+      "total": 7,
+      "primeiro_atualizado_em": "2026-12-04T21:14:02-03:00",
+      "fronteira_incluida": true,
+      "todos_>=_fronteira": true,
+      "ordem": {
+        "decrescente": false,
+        "crescente": true,
+        "empates": 0
+      }
+    },
+    "so_minutos": {
+      "valor_enviado": "2026-12-04T21:14",
+      "total": 7,
+      "primeiro_atualizado_em": "2026-12-04T21:14:02-03:00",
+      "fronteira_incluida": true,
+      "todos_>=_fronteira": true,
+      "ordem": {
+        "decrescente": false,
+        "crescente": true,
+        "empates": 0
+      }
+    }
+  },
+  "por_pagina_100": {
+    "status": 200,
+    "por_pagina_devolvido": 50,
+    "itens": 50,
+    "total": 1756,
+    "total_paginas": 36
+  },
+  "painel": {
+    "por_dia_ultimos": [
+      {
+        "dia": "2026-12-02",
+        "criadas": 19,
+        "entregues": 25
+      },
+      {
+        "dia": "2026-12-03",
+        "criadas": 138,
+        "entregues": 126
+      },
+      {
+        "dia": "2026-12-04",
+        "criadas": 429,
+        "entregues": 391
+      }
+    ],
+    "soma_por_status": 1756
+  },
+  "segundo_login": {
+    "token_sessao1_continua_valido": true,
+    "renovacao_sessao1_continua_valida": true
+  },
+  "requisicoes_no_lote": 14
+}

@@ -1,0 +1,12 @@
+{
+  "status": 400,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:18:49 GMT"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "erro": "cliente_nao_suportado",
+    "mensagem": "Cliente não suportado."
+  }
+}

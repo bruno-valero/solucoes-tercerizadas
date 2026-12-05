@@ -1,0 +1,15 @@
+{
+  "status": 500,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:19:20 GMT",
+    "X-Ratelimit-Limit": "40",
+    "X-Ratelimit-Remaining": "39",
+    "X-Ratelimit-Reset": "2"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "erro": "erro_interno",
+    "mensagem": "Erro interno do servidor."
+  }
+}

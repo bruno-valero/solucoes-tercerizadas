@@ -1,0 +1,164 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Date": "Sat, 05 Dec 2026 00:22:29 GMT",
+    "X-Ratelimit-Limit": "40",
+    "X-Ratelimit-Remaining": "39",
+    "X-Ratelimit-Reset": "2"
+  },
+  "set_cookie_presente": false,
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCXCID38FAP0",
+        "nota_fiscal": "81085",
+        "pedido_cliente": "PED-705675",
+        "destinatario": {
+          "nome": "Empório Silveira Ltda.",
+          "cidade": "Sorocaba",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 348.87,
+        "volumes": 25,
+        "valor_mercadoria": 9802.54,
+        "valor_frete": 573.17,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T21:16:15-03:00",
+        "atualizado_em": "2026-12-04T21:16:15-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T21:16:15-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC2I38VBUK9R",
+        "nota_fiscal": "333121",
+        "pedido_cliente": "PED-200476",
+        "destinatario": {
+          "nome": "Empório Porto EIRELI",
+          "cidade": "Blumenau",
+          "uf": "SC"
+        },
+        "origem": {
+          "cidade": "Goiânia",
+          "uf": "GO"
+        },
+        "peso_kg": 724.07,
+        "volumes": 9,
+        "valor_mercadoria": 23742.36,
+        "valor_frete": 1291.53,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-08",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T21:14:02-03:00",
+        "atualizado_em": "2026-12-04T21:14:02-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Goiânia/GO",
+          "ocorrido_em": "2026-12-04T21:14:02-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCR7E1YG0TB5",
+        "nota_fiscal": "724186",
+        "pedido_cliente": "PED-293421",
+        "destinatario": {
+          "nome": "Materiais de Construção Andrade EIRELI",
+          "cidade": "Rio Branco",
+          "uf": "AC"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 82.03,
+        "volumes": 26,
+        "valor_mercadoria": 53866.57,
+        "valor_frete": 1681.62,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-09",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:48:42-03:00",
+        "atualizado_em": "2026-12-04T20:48:42-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Joinville/SC",
+          "ocorrido_em": "2026-12-04T20:48:42-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCL40ZEE67CY",
+        "nota_fiscal": "353720",
+        "pedido_cliente": "PED-240214",
+        "destinatario": {
+          "nome": "Comercial da Cunha Ltda.",
+          "cidade": "Salvador",
+          "uf": "BA"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 727.12,
+        "volumes": 20,
+        "valor_mercadoria": 25336.3,
+        "valor_frete": 1341.78,
+        "status": "coletada",
+        "previsao_entrega": "2026-12-10",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:42:28-03:00",
+        "atualizado_em": "2026-12-04T21:13:58-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "coleta_realizada",
+          "descricao": "Coleta realizada no remetente",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T21:13:58-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC2YOI8TVDL2",
+        "nota_fiscal": "820007",
+        "pedido_cliente": "PED-279095",
+        "destinatario": {
+          "nome": "Magazine Nogueira Ltda.",
+          "cidade": "Brasília",
+          "uf": "DF"
+        },
+        "origem": {
+          "cidade": "Curitiba",
+          "uf": "PR"
+        },
+        "peso_kg": 700.63,
+        "volumes": 3,
+        "valor_mercadoria": 26143.21,
+        "valor_frete": 1344.8,
+        "status": "aguardando_coleta",
+        "previsao_entrega": "2026-12-08",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T20:39:02-03:00",
+        "atualizado_em": "2026-12-04T20:39:02-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "entrega_registrada",
+          "descricao": "Entrega registrada no sistema da transportadora",
+          "local": "Unidade Curitiba/PR",
+          "ocorrido_em": "2026-12-04T20:39:02-03:00"
+        }
+      }
+    ],
+    "pagina": 1,
+    "por_pagina": 5,
+    "total": 1756,
+    "total_paginas": 352
+  }
+}
