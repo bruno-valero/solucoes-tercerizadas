@@ -89,6 +89,17 @@ describe("principal.ts", () => {
     }
   });
 
+  it("JANELA_MIN_MS, JANELA_MAX_MS e JANELA_MUDA_S ligam a janela variável do limite", async () => {
+    const p = await iniciar({ JANELA_MIN_MS: "2000", JANELA_MAX_MS: "13000", JANELA_MUDA_S: "120" });
+    try {
+      const estado = await (await fetch(`http://127.0.0.1:${p.porta}/_controle/estado`)).json();
+      assert.deepEqual(estado.janelaVariavel, { minMs: 2000, maxMs: 13_000, mudaACadaMs: 120_000 });
+      assert.ok(estado.janelaAtualMs >= 2000 && estado.janelaAtualMs <= 13_000);
+    } finally {
+      await p.parar();
+    }
+  });
+
   it("valor inválido numa variável de enumeração derruba o início com mensagem clara", async () => {
     await assert.rejects(() => iniciar({ EMPATES: "talvez" }), /EMPATES inválida/);
   });

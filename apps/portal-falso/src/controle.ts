@@ -7,7 +7,13 @@
  *   POST   /_controle/avancar                 { ms } ou { minutos } ou { horas }
  *   POST   /_controle/conta                   { liberado?, encerrado?, ativada? }
  *   POST   /_controle/configuracao            { limiteRequisicoes?: {max, janelaMs}, limiteLogin?, tokenTtlMs?,
- *                                               efeitoConta?: {v2?, renovar?}, retryAfter?: boolean }
+ *                                               efeitoConta?: {v2?, renovar?}, retryAfter?: boolean,
+ *                                               janelaVariavel?: {minMs, maxMs, mudaACadaMs} | null }
+ *                                             `janelaVariavel` faz a janela do limite de /v2 variar entre
+ *                                             minMs e maxMs, mudando a cada `mudaACadaMs` (ex.: 2000, 13000,
+ *                                             60000; observado no real: ~2 s a ~13 s, limite sempre 40);
+ *                                             `null` volta à janela fixa de `limiteRequisicoes`. Com a variável
+ *                                             ligada, só o `max` de `limiteRequisicoes` vale (o `janelaMs` não).
  *   GET    /_controle/falhas
  *   POST   /_controle/falhas/{nome}           { alvo?, requisicoes?, duracaoMs?, probabilidade?, ... }
  *   DELETE /_controle/falhas/{nome}           (ou POST .../{nome}/desligar)
@@ -21,11 +27,27 @@
  *   POST   /_controle/dados/desfazer          { id? }  (sem id, desfaz todas). A entrega volta com
  *                                             `atualizado_em` = horário do desfazer (veja `Simulacao.desfazer`).
  *
- * Falhas: erro_429, manutencao_503, erro_500, json_truncado, latencia, campo_novo.
+ * Falhas (todas aceitam `alvo`, `requisicoes`, `duracaoMs` e `probabilidade`):
+ *   - erro_429: 429 `limite_requisicoes` (`limite_excedido` no login).
+ *   - manutencao_503: 503 em HTML (página de manutenção; INFERIDO do bundle, nunca recebido).
+ *   - servico_indisponivel_503: 503 em JSON `{"erro":"servico_indisponivel","mensagem":...}`. OBSERVADO: em
+ *     /v2/entregas e no detalhe, intermitente (16% das requisições num período) e curado por retentativa.
+ *     HIPÓTESE: o texto da mensagem e os cabeçalhos X-RateLimit-* na resposta. Probabilidade padrão 1;
+ *     use `probabilidade: 0.16` para imitar o padrão.
+ *   - erro_500: 500 `{"erro":"erro_interno","mensagem":...}` (OBSERVADO na lista e no detalhe). Padrão 0,5.
+ *   - rota_inexistente: a rota alvo responde o 404 `{"detail":"Not Found"}` do framework (OBSERVADO para
+ *     rota que não existe), sem X-RateLimit-*: simula a remoção de uma versão. Vale antes de limite e login.
+ *   - cliente_nao_suportado: toda requisição afetada responde `400 cliente_nao_suportado` (como o real faz
+ *     com um `X-RC-Client` diferente do esperado); simula a exigência de outro valor de cliente.
+ *   - envelope_sem_itens: a lista responde 200 sem `itens` e sem `total` (o envelope mudou). Só vale na lista.
+ *   - descontinuacao: as respostas da rota alvo ganham `Deprecation` e `Sunset` (`deprecation` e `sunset`
+ *     nas opções; padrão `true` e `Thu, 31 Dec 2026 23:59:59 GMT`) e seguem funcionando. HIPÓTESE: o real
+ *     nunca mandou esses cabeçalhos (a sonda de versões não viu nenhum).
+ *   - json_truncado, latencia, campo_novo: veja `falhas.ts`.
  */
 import type { Contexto } from "./contexto.ts";
 import { formatarDataHora } from "./datas.ts";
-import type { ConfigLimite } from "./limitador.ts";
+import type { ConfigLimite, JanelaVariavel } from "./limitador.ts";
 import type { ConfigConta, EfeitoConta } from "./opcoes.ts";
 import type { EstadoFalha, OpcoesFalha } from "./falhas.ts";
 import { serializarDetalhe, type Registro } from "./modelo.ts";
@@ -46,6 +68,10 @@ export interface EstadoPortal {
   mudancas: Mutacao[];
   requisicoes: Record<string, number>;
   limiteRequisicoes: ConfigLimite;
+  /** Janela variável do limite de /v2 (`null` = janela fixa). */
+  janelaVariavel: JanelaVariavel | null;
+  /** Duração (ms) da janela que abriria agora: a fixa ou a sorteada para o período atual. */
+  janelaAtualMs: number;
   limiteLogin: ConfigLimite;
   tokenTtlMs: number;
   efeitoConta: EfeitoConta;
@@ -68,6 +94,8 @@ export interface Controle {
     tokenTtlMs?: number;
     efeitoConta?: Partial<EfeitoConta>;
     retryAfter?: boolean;
+    /** Liga a janela variável do limite de /v2; `null` a desliga. */
+    janelaVariavel?: JanelaVariavel | null;
   }): void;
   falhas: {
     ativar(nome: string, opcoes?: OpcoesFalha): EstadoFalha;
@@ -118,6 +146,8 @@ export function criarControle(ctx: Contexto): Controle {
         mudancas: sim.mudancasAtivas(),
         requisicoes: { ...ctx.contadores },
         limiteRequisicoes: { ...ctx.limiteApi.config },
+        janelaVariavel: ctx.limiteApi.janelaVariavel,
+        janelaAtualMs: ctx.limiteApi.janelaAtualMs(),
         limiteLogin: { ...ctx.limiteLogin.config },
         tokenTtlMs: ctx.sessoes.ttlTokenMs,
         efeitoConta: { ...ctx.efeitoConta },
@@ -148,6 +178,12 @@ export function criarControle(ctx: Contexto): Controle {
       if (m.limiteRequisicoes) {
         ctx.limiteApi.config = { ...m.limiteRequisicoes };
         ctx.limiteApi.reiniciar();
+      }
+      if (m.janelaVariavel !== undefined) {
+        if (m.janelaVariavel !== null && (typeof m.janelaVariavel !== "object")) {
+          throw new ErroControle(400, "janelaVariavel precisa ser {minMs, maxMs, mudaACadaMs} ou null.");
+        }
+        ctx.limiteApi.definirJanelaVariavel(m.janelaVariavel);
       }
       if (m.limiteLogin) {
         ctx.limiteLogin.config = { ...m.limiteLogin };

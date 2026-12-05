@@ -9,6 +9,8 @@
  *   real mesmo com os dados parados; `manual` só anda com /_controle/avancar),
  *   PORTAL_LOGIN (demo), PORTAL_SENHA (demo123), TOKEN_TTL_S (180),
  *   LIMITE_REQ (40), JANELA_MS (2000), LIMITE_LOGIN (10), JANELA_LOGIN_S (300),
+ *   JANELA_MIN_MS e JANELA_MAX_MS (ligam a janela variável do limite de /v2: sorteia entre os dois,
+ *   ex. 2000 e 13000), JANELA_MUDA_S (a cada quantos segundos sorteia de novo; padrão 600),
  *   AMOSTRAS_DIR, BUNDLE_DIR, SILENCIOSO (1 = sem log por requisição).
  *
  * Fidelidade e mutações (padrões = o que se observou no portal real):
@@ -75,6 +77,15 @@ const opcoes: OpcoesPortalFalso = {
   ...(numero("TOKEN_TTL_S") !== undefined ? { tokenTtlMs: (numero("TOKEN_TTL_S") as number) * 1000 } : {}),
   ...(numero("LIMITE_REQ") !== undefined || numero("JANELA_MS") !== undefined
     ? { limiteRequisicoes: { max: numero("LIMITE_REQ") ?? 40, janelaMs: numero("JANELA_MS") ?? 2000 } }
+    : {}),
+  ...(numero("JANELA_MIN_MS") !== undefined || numero("JANELA_MAX_MS") !== undefined
+    ? {
+        janelaVariavel: {
+          minMs: numero("JANELA_MIN_MS") ?? 2000,
+          maxMs: numero("JANELA_MAX_MS") ?? 13_000,
+          mudaACadaMs: (numero("JANELA_MUDA_S") ?? 600) * 1000,
+        },
+      }
     : {}),
   ...(numero("LIMITE_LOGIN") !== undefined || numero("JANELA_LOGIN_S") !== undefined
     ? { limiteLogin: { max: numero("LIMITE_LOGIN") ?? 10, janelaMs: (numero("JANELA_LOGIN_S") ?? 300) * 1000 } }
