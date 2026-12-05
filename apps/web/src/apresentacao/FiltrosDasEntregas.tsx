@@ -1,7 +1,7 @@
 import { useState, type ComponentProps, type FormEvent } from "react";
 import type { StatusApi } from "@rotacerta/contratos/api";
 import { UFS } from "@rotacerta/contratos/constantes";
-import type { FiltrosLista } from "../api.ts";
+import type { FiltrosLista } from "../adaptadores/api.ts";
 import { formatarInteiro, ordenarStatus, rotuloStatus } from "../formato.ts";
 import { CAMINHO_OCORRENCIAS, filtrosDe, hrefDaLista, useFiltrosDaLista, type CaminhoDaLista } from "../navegacao.ts";
 import { FiltroDataHora } from "./FiltroDataHora.tsx";

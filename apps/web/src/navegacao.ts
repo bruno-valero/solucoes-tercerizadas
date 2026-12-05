@@ -6,7 +6,7 @@
  */
 import { ParametrosListaApi } from "@rotacerta/contratos/api";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import type { FiltrosLista } from "./api.ts";
+import type { FiltrosLista } from "./adaptadores/api.ts";
 
 const EVENTO = "rc:navegar";
 

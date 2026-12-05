@@ -2,7 +2,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { AlertaApi } from "@rotacerta/contratos/api";
-import { buscarEntrega, ErroDaApi, pedirAtualizacao } from "./api.ts";
+import { buscarEntrega, ErroDaApi, pedirAtualizacao } from "./adaptadores/api.ts";
 import { deveSolicitar, descreverErro, type EstadoPedido } from "./logica.ts";
 import { Aviso, Carregando, SeloStatus } from "./componentes.tsx";
 import { INTERVALO_MS, useAgora, useSincronizacao } from "./consultas.ts";

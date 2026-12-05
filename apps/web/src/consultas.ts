@@ -1,7 +1,7 @@
 /** Consultas compartilhadas (TanStack Query) e o intervalo da atualização automática. */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { buscarSincronizacao, buscarStatus } from "./api.ts";
+import { buscarSincronizacao, buscarStatus } from "./adaptadores/api.ts";
 import { agoraServidor, registrarRelogioServidor } from "./formato.ts";
 
 /** Atualização automática: entre 3 e 5 s, como pede o desafio ("tempo próximo ao real"). */

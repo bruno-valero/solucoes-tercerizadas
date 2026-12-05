@@ -1,6 +1,6 @@
 import type { PainelApi } from "@rotacerta/contratos/api";
 import { STATUS_EM_TRANSITO } from "@rotacerta/contratos/constantes";
-import type { FiltrosLista } from "../api.ts";
+import type { FiltrosLista } from "../adaptadores/api.ts";
 import { LinkDaLista } from "../componentes.tsx";
 import { dataCivilSaoPaulo, formatarInteiro, rotuloStatus } from "../formato.ts";
 import { abrirLista, CAMINHO_OCORRENCIAS, type CaminhoDaLista } from "../navegacao.ts";

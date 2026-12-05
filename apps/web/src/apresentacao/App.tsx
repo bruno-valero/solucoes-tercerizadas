@@ -1,8 +1,8 @@
 import type { MouseEvent } from "react";
-import { ErroDaApi } from "../api.ts";
+import { ErroDaApi } from "../adaptadores/api.ts";
 import { Detalhe } from "../Detalhe.tsx";
 import { Lista } from "../Lista.tsx";
-import { Sincronizacao } from "../Sincronizacao.tsx";
+import { Sincronizacao } from "./Sincronizacao.tsx";
 import { useAgora, useSincronizacao } from "../consultas.ts";
 import { avisoGlobalDaSincronizacao } from "../dominio/avisosPortal.ts";
 import { haQuanto } from "../formato.ts";

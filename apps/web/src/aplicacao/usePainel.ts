@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { buscarPainel } from "../api.ts";
+import { buscarPainel } from "../adaptadores/api.ts";
 import { INTERVALO_MS } from "../consultas.ts";
 
 export function usePainel() {

@@ -1,15 +1,15 @@
 /** Página "Sincronização": o retrato do coletor, atualizado sozinho. */
 import type { RotaSaudeApi, SincronizacaoApi } from "@rotacerta/contratos/api";
-import { ErroDaApi } from "./api.ts";
-import { Aviso, Carregando, LinkRastreio } from "./componentes.tsx";
-import { descreverErro } from "./logica.ts";
-import { useAgora, useSincronizacao } from "./consultas.ts";
-import { formatarDataHora, formatarDataHoraSegundos, formatarInteiro, haQuanto, ordenarStatus, rotuloStatus } from "./formato.ts";
-import { AjudaDaSincronizacao, SeloDeSincronizacao, type EstadoDaSincronizacao } from "./apresentacao/AjudaDaSincronizacao.tsx";
-import { AlertasDaSincronizacao } from "./apresentacao/AlertasDaSincronizacao.tsx";
-import { HistoricosDaSincronizacao } from "./apresentacao/HistoricosDaSincronizacao.tsx";
-import { OrigemDoDado } from "./apresentacao/OrigemDoDado.tsx";
-import "./apresentacao/sincronizacao.css";
+import { ErroDaApi } from "../adaptadores/api.ts";
+import { Aviso, Carregando, LinkRastreio } from "../componentes.tsx";
+import { descreverErro } from "../logica.ts";
+import { useAgora, useSincronizacao } from "../consultas.ts";
+import { formatarDataHora, formatarDataHoraSegundos, formatarInteiro, haQuanto, ordenarStatus, rotuloStatus } from "../formato.ts";
+import { AjudaDaSincronizacao, SeloDeSincronizacao, type EstadoDaSincronizacao } from "./AjudaDaSincronizacao.tsx";
+import { AlertasDaSincronizacao } from "./AlertasDaSincronizacao.tsx";
+import { HistoricosDaSincronizacao } from "./HistoricosDaSincronizacao.tsx";
+import { OrigemDoDado } from "./OrigemDoDado.tsx";
+import "./sincronizacao.css";
 
 const MODOS: Record<string, EstadoDaSincronizacao> = {
   iniciando: { rotulo: "Iniciando", tom: "neutro", explicacao: "O coletor está preparando a sincronização." },

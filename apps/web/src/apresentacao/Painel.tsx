@@ -1,5 +1,5 @@
 import type { PainelApi } from "@rotacerta/contratos/api";
-import type { FiltrosLista } from "../api.ts";
+import type { FiltrosLista } from "../adaptadores/api.ts";
 import { usePainel } from "../aplicacao/usePainel.ts";
 import { Aviso, Carregando, LinhaComDetalhe, LinkRastreio, SeloStatus } from "../componentes.tsx";
 import { useAgora, useSincronizacao } from "../consultas.ts";

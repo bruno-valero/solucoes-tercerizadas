@@ -1,6 +1,6 @@
 /** Peças visuais pequenas, usadas em mais de uma página. */
 import { rotuloStatus, statusConhecido } from "./formato.ts";
-import type { FiltrosLista } from "./api.ts";
+import type { FiltrosLista } from "./adaptadores/api.ts";
 import { abrirLista, hrefDaLista, hrefDoDetalhe, navegar, type CaminhoDaLista } from "./navegacao.ts";
 
 export function LinkRastreio({ codigo, caminho }: { codigo: string; caminho?: CaminhoDaLista }) {

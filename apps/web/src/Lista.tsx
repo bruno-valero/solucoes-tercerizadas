@@ -2,7 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { EntregaItem } from "@rotacerta/contratos/api";
-import { ErroDaApi, listarEntregas, type FiltrosLista } from "./api.ts";
+import { ErroDaApi, listarEntregas, type FiltrosLista } from "./adaptadores/api.ts";
 import { Aviso, Carregando, LinhaComDetalhe, LinkRastreio, SeloStatus } from "./componentes.tsx";
 import { INTERVALO_MS, useAgora, useSincronizacao, useStatus } from "./consultas.ts";
 import { avisosDaSincronizacao } from "./dominio/avisosPortal.ts";
