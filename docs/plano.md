@@ -152,8 +152,9 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 | # | Etapa | Depende de |
 |---|---|---|
 | 1 | `git init` com checagem de segredos; diário (`docs/jornada.md`), atualizado em tempo real a partir daqui | — |
-| 2 | Lote de validação no portal | 1 |
-| 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única | 1 |
+| 2 | Lote de validação no portal ✅ | 1 |
+| 2b | **Escolha de bibliotecas e da forma de subir o projeto**, revisada por Haiku × Sonnet × Opus. Opções: SQL puro + postgres.js × **Prisma** (ORM e migrações); `node:test` × **Vitest**; Fastify; React + Vite + TanStack Query; Postgres no Docker; **Makefile** com `make local` subindo tudo | 2 |
+| 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única, Makefile | 2b |
 | 4 | `docs/modelo.md` curto (máquina de estados, invariantes, modelo de carga), limitado a pouco tempo | 2 (paralelo a 3) |
 | 5 | Portal falso mínimo, com gerador de volume | 2 |
 | 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 3, 5 |

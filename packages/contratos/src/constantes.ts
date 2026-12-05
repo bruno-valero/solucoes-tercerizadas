@@ -57,6 +57,7 @@ export const TIPOS_OCORRENCIA_CONHECIDOS = [
   "coleta_realizada",
   "saida_filial",
   "saiu_para_entrega",
+  "nova_tentativa", // observado no lote de validação: leva a em_rota_entrega
   "entrega_realizada",
   "atraso_transferencia",
   "avaria",
