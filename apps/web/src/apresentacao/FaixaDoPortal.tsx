@@ -1,4 +1,4 @@
-/** Apresentação: faixa no topo de todas as telas quando o portal mudou ou anunciou uma descontinuação. */
+/** Apresentação: faixa no topo de todas as telas quando o portal falhou, mudou ou anunciou uma descontinuação. */
 import { useFaixasDoPortal } from "../aplicacao/useFaixasDoPortal.ts";
 import { Aviso } from "../componentes.tsx";
 
@@ -9,7 +9,7 @@ export function FaixaDoPortal() {
     <div className="faixa-portal">
       {faixas.map((f) => (
         <Aviso key={f.chave} tipo={f.gravidade}>
-          {f.texto}
+          <strong>{f.titulo}.</strong> {f.texto}
         </Aviso>
       ))}
     </div>
