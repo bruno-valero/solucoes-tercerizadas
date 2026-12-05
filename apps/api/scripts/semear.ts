@@ -287,11 +287,14 @@ export async function semear(sql: Conexao, opcoes: OpcoesSemente = {}) {
         fase_a_concluida = true, fase_a_offset = ${linhas.length}, fase_a_total_inicial = ${linhas.length},
         fase_a_iniciada_em = now() - interval '3 hours', marca_incremental = now() - interval '4 seconds', ultimo_ciclo_em = now() - interval '4 seconds',
         varredura_id = 1, varredura_offset = ${linhas.length}, varredura_iniciada_em = now() - interval '3 hours', ultima_reconciliacao_em = now() - interval '30 minutes',
+        varredura_etapa = null, varredura_total_inicial = ${linhas.length},
+        ultima_reconciliacao_resumo = ${json(sql, { entregas: linhas.length, divergencias: 3, candidatas: 2, ausentes_marcadas: 1, painel_confere: false, duracao_s: 42 })},
         conta_estado = ${json(sql, { nome_empresa: "Empresa de Desenvolvimento Ltda", login: "desenvolvimento", liberado: true, encerrado: false, fim_em: "2026-12-08T07:00:00-03:00" })},
         painel_por_status = ${json(sql, painel)}, contagem_divergente_ciclos = 2,
         contadores = ${json(sql, { requisicoes: 1234, logins: 1, renovacoes: 7, erros_429: 3, erros_5xx: 1 })},
         atualizado_em = now()
       where id = 1`;
+    await tx`update atividade_interface set reconciliar_pedido_em = null where id = 1`;
   });
 
   return {

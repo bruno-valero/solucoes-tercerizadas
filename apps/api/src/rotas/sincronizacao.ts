@@ -12,6 +12,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { validar } from "../erros.ts";
 import { iso, isoOuNulo } from "../conversoes.ts";
 import { contadoresNumericos, detalhesSeguros, redigirOuNulo, textoCurto } from "../seguranca.ts";
+import { lerReconciliacao } from "./reconciliacao.ts";
 
 type LinhaEstado = {
   portal_url: string | null;
@@ -24,11 +25,6 @@ type LinhaEstado = {
   fase_a_complementar: boolean;
   marca_incremental: Date | null;
   ultimo_ciclo_em: Date | null;
-  varredura_id: number;
-  varredura_offset: number | null;
-  varredura_iniciada_em: Date | null;
-  varredura_teve_erro: boolean;
-  ultima_reconciliacao_em: Date | null;
   conta_estado: unknown;
   painel_por_status: unknown;
   contagem_divergente_ciclos: number;
@@ -100,12 +96,12 @@ function avisoDeFalha(f: { rota: string; desde: Date; ultimo_sucesso_em: Date | 
 export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
   return async (app) => {
     app.get("/api/sincronizacao", async () => {
-      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos, falhas] = await Promise.all([
+      const [[estado], reconciliacao, rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos, falhas] = await Promise.all([
         sql<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
-            fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, varredura_id, varredura_offset,
-            varredura_iniciada_em, varredura_teve_erro, ultima_reconciliacao_em, conta_estado, painel_por_status,
+            fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, conta_estado, painel_por_status,
             contagem_divergente_ciclos, contadores, atualizado_em
           from estado_coletor where id = 1`,
+        lerReconciliacao(sql),
         sql<
           {
             rota: string;
@@ -216,13 +212,7 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           marca: isoOuNulo(estado?.marca_incremental),
           ultimo_ciclo_em: isoOuNulo(estado?.ultimo_ciclo_em),
         },
-        reconciliacao: {
-          varredura_id: estado?.varredura_id ?? 0,
-          varredura_offset: estado?.varredura_offset ?? null,
-          varredura_iniciada_em: isoOuNulo(estado?.varredura_iniciada_em),
-          varredura_teve_erro: estado?.varredura_teve_erro ?? false,
-          ultima_em: isoOuNulo(estado?.ultima_reconciliacao_em),
-        },
+        reconciliacao,
         conta: contaSegura(estado?.conta_estado),
         rotas: rotas
           .map((r) => ({

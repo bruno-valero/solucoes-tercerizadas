@@ -2,9 +2,9 @@
  * Monta a API (Fastify) sobre uma conexão com o banco. Separado de `principal.ts` para os testes
  * criarem a aplicação com `app.inject`, sem abrir porta.
  *
- * A API só LÊ o nosso banco (o coletor é o único escritor). A única escrita é o pedido de
- * atualização de uma entrega (`POST /api/entregas/:codigo/atualizar`), que entra na fila de
- * detalhes com prioridade máxima. A tabela `sessao_portal` nunca é consultada aqui.
+ * A API só LÊ o nosso banco (o coletor é o único escritor). As únicas escritas são pedidos ao
+ * coletor: atualizar uma entrega (`POST /api/entregas/:codigo/atualizar`, fila de detalhes com
+ * prioridade máxima) e reconciliar agora (`POST /api/reconciliar`, só grava o instante do pedido). A tabela `sessao_portal` nunca é consultada aqui.
  */
 import { existsSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
@@ -14,6 +14,7 @@ import { contaComoAtividade, registrarAtividade } from "./atividade.ts";
 import { ErroHttp } from "./erros.ts";
 import { rotasEntregas } from "./rotas/entregas.ts";
 import { rotasPainel } from "./rotas/painel.ts";
+import { rotasReconciliacao } from "./rotas/reconciliacao.ts";
 import { rotasSincronizacao } from "./rotas/sincronizacao.ts";
 
 export interface OpcoesApp {
@@ -70,6 +71,7 @@ export async function criarApp(sql: Conexao, opcoes: OpcoesApp = {}): Promise<Fa
 
   await app.register(rotasEntregas(sql));
   await app.register(rotasPainel(sql));
+  await app.register(rotasReconciliacao(sql));
   await app.register(rotasSincronizacao(sql));
 
   if (opcoes.pastaWeb && existsSync(opcoes.pastaWeb)) {

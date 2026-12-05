@@ -281,6 +281,72 @@ export const AvisoPortalApi = z.object({
 });
 export type AvisoPortalApi = z.output<typeof AvisoPortalApi>;
 
+/** Etapas da varredura de reconciliação, na ordem em que o coletor as percorre. */
+export const ETAPAS_VARREDURA = ["lendo", "candidatas", "painel"] as const;
+
+/**
+ * Resumo da última varredura concluída (`estado_coletor.ultima_reconciliacao_resumo`, jsonb
+ * gravado pelo coletor). Cada campo é opcional: o que faltar ou vier em formato inesperado sai
+ * nulo, sem derrubar a resposta.
+ */
+export const ResumoReconciliacaoApi = z.object({
+  /** Entregas lidas na varredura. */
+  entregas: z.int().nonnegative().nullable(),
+  /** Entregas cuja lista mudou sem o `atualizado_em` avançar (hash diferente). */
+  divergencias: z.int().nonnegative().nullable(),
+  /** Entregas que não apareceram na varredura e foram conferidas pelo detalhe. */
+  candidatas: z.int().nonnegative().nullable(),
+  /** Candidatas confirmadas como ausentes no portal. */
+  ausentes_marcadas: z.int().nonnegative().nullable(),
+  /** A contagem por status bateu com a do painel do portal? Nulo se a conferência não ocorreu. */
+  painel_confere: z.boolean().nullable(),
+  /** Duração da varredura em segundos, se o coletor informou. */
+  duracao_s: z.number().nonnegative().nullable(),
+});
+export type ResumoReconciliacaoApi = z.output<typeof ResumoReconciliacaoApi>;
+
+/**
+ * Estado da reconciliação (varredura completa da lista), lido de `estado_coletor` e do pedido de
+ * "reconciliar agora" de `atividade_interface`. Antes da primeira varredura tudo é nulo ou falso.
+ */
+export const ReconciliacaoApi = z.object({
+  varredura_id: z.int().nonnegative(),
+  varredura_offset: z.int().nullable(),
+  /** Início da última varredura (em andamento ou concluída). */
+  varredura_iniciada_em: DataHora.nullable(),
+  varredura_teve_erro: z.boolean(),
+  /** Fim da última varredura completa. */
+  ultima_em: DataHora.nullable(),
+  /** Há varredura em andamento (a etapa não é nula). */
+  em_andamento: z.boolean(),
+  /** `lendo`, `candidatas`, `painel` ou nulo (nenhuma em andamento). Aberto: aceita etapas novas. */
+  etapa: z.string().nullable(),
+  /** Total de entregas informado pelo portal no início da varredura. */
+  total_inicial: z.int().nonnegative().nullable(),
+  passadas_complementares: z.int().nonnegative(),
+  /** Progresso da leitura (0 a 100): só com varredura em andamento; 100 depois da etapa de leitura. */
+  percentual: z.number().nullable(),
+  /** Quando "reconciliar agora" foi pedido pela última vez. */
+  pedido_em: DataHora.nullable(),
+  /** O pedido é mais novo que o início da última varredura: o coletor ainda não começou a atendê-lo. */
+  pedido_pendente: z.boolean(),
+  /** Resumo da última varredura concluída; nulo se ainda não houve ou se não for um objeto. */
+  resumo: ResumoReconciliacaoApi.nullable(),
+});
+export type ReconciliacaoApi = z.output<typeof ReconciliacaoApi>;
+
+/**
+ * Resposta de `POST /api/reconciliar`. `registrado` é falso quando o pedido não foi regravado
+ * (já havia um com menos de 30 s, ou uma varredura estava em andamento): a resposta traz então o
+ * pedido existente e o estado atual.
+ */
+export const PedidoReconciliacaoApi = z.object({
+  registrado: z.boolean(),
+  reconciliar_pedido_em: DataHora.nullable(),
+  reconciliacao: ReconciliacaoApi,
+});
+export type PedidoReconciliacaoApi = z.output<typeof PedidoReconciliacaoApi>;
+
 export const SincronizacaoApi = z.object({
   /** Relógio do servidor da API, para a interface calcular "há X s" sem depender do relógio do navegador. */
   agora: DataHora,
@@ -306,13 +372,7 @@ export const SincronizacaoApi = z.object({
     marca: DataHora.nullable(),
     ultimo_ciclo_em: DataHora.nullable(),
   }),
-  reconciliacao: z.object({
-    varredura_id: z.int().nonnegative(),
-    varredura_offset: z.int().nullable(),
-    varredura_iniciada_em: DataHora.nullable(),
-    varredura_teve_erro: z.boolean(),
-    ultima_em: DataHora.nullable(),
-  }),
+  reconciliacao: ReconciliacaoApi,
   /** Última resposta de `/conta/estado`, só com campos sem segredo. */
   conta: z
     .object({

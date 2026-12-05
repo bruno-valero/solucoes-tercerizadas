@@ -471,6 +471,204 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
     });
   });
 
+  describe("reconciliação: estado em /api/sincronizacao e POST /api/reconciliar", () => {
+    const reconciliacao = async () => (await get("/api/sincronizacao")).corpo.reconciliacao as Corpo;
+    const pedidoNoBanco = async () =>
+      (await sql<{ reconciliar_pedido_em: Date | null }[]>`select reconciliar_pedido_em from atividade_interface where id = 1`)[0]!.reconciliar_pedido_em;
+    /** Restaura o estado semeado: varredura concluída há 30 min e nenhum pedido. */
+    const restaurar = async () => {
+      await sql`update estado_coletor set varredura_etapa = null, varredura_offset = 300, varredura_total_inicial = 300,
+          varredura_passadas_complementares = 0, varredura_iniciada_em = now() - interval '3 hours',
+          ultima_reconciliacao_em = now() - interval '30 minutes' where id = 1`;
+      await sql`update atividade_interface set reconciliar_pedido_em = null where id = 1`;
+    };
+    after(restaurar);
+
+    it("varredura concluída (semeada): sem andamento, sem pedido, com resumo", async () => {
+      await restaurar();
+      const r = await reconciliacao();
+      assert.equal(r.em_andamento, false);
+      assert.equal(r.etapa, null);
+      assert.equal(r.percentual, null);
+      assert.equal(r.pedido_em, null);
+      assert.equal(r.pedido_pendente, false);
+      assert.ok(r.ultima_em);
+      assert.equal(r.total_inicial, 300);
+      assert.deepEqual(r.resumo, { entregas: 300, divergencias: 3, candidatas: 2, ausentes_marcadas: 1, painel_confere: false, duracao_s: 42 });
+    });
+
+    it("etapa e progresso: lendo mostra offset sobre o total; candidatas e painel mostram 100", async () => {
+      await sql`update estado_coletor set varredura_etapa = 'lendo', varredura_offset = 75, varredura_total_inicial = 300,
+          varredura_passadas_complementares = 1, varredura_iniciada_em = now() - interval '20 seconds' where id = 1`;
+      let r = await reconciliacao();
+      assert.equal(r.em_andamento, true);
+      assert.equal(r.etapa, "lendo");
+      assert.equal(r.varredura_offset, 75);
+      assert.equal(r.percentual, 25);
+      assert.equal(r.passadas_complementares, 1);
+      for (const etapa of ["candidatas", "painel"]) {
+        await sql`update estado_coletor set varredura_etapa = ${etapa} where id = 1`;
+        r = await reconciliacao();
+        assert.equal(r.etapa, etapa);
+        assert.equal(r.percentual, 100);
+      }
+      // Total desconhecido ou 0: sem divisão por zero.
+      await sql`update estado_coletor set varredura_etapa = 'lendo', varredura_total_inicial = 0 where id = 1`;
+      assert.equal((await reconciliacao()).percentual, null);
+      await sql`update estado_coletor set varredura_total_inicial = null, varredura_offset = null where id = 1`;
+      const sem = await reconciliacao();
+      assert.equal(sem.percentual, null);
+      assert.equal(sem.em_andamento, true);
+      // Offset além do total (lista cresceu durante a varredura): limitado a 100.
+      await sql`update estado_coletor set varredura_total_inicial = 100, varredura_offset = 140 where id = 1`;
+      assert.equal((await reconciliacao()).percentual, 100);
+      // Uma etapa que esta versão não conhece continua sendo "em andamento", sem derrubar a resposta.
+      await sql`alter table estado_coletor drop constraint if exists estado_coletor_varredura_etapa_check`;
+      await sql`update estado_coletor set varredura_etapa = 'etapa_nova' where id = 1`;
+      const nova = await get("/api/sincronizacao");
+      assert.equal(nova.status, 200);
+      assert.equal(nova.corpo.reconciliacao.etapa, "etapa_nova");
+      assert.equal(nova.corpo.reconciliacao.em_andamento, true);
+      await sql`update estado_coletor set varredura_etapa = null where id = 1`;
+      await sql`alter table estado_coletor add constraint estado_coletor_varredura_etapa_check check (varredura_etapa in ('lendo', 'candidatas', 'painel'))`;
+      await restaurar();
+    });
+
+    it("resumo: chaves ausentes e formatos inesperados viram nulo, sem quebrar a resposta", async () => {
+      const casos: [unknown, unknown][] = [
+        [{}, { entregas: null, divergencias: null, candidatas: null, ausentes_marcadas: null, painel_confere: null, duracao_s: null }],
+        [{ entregas: 10 }, { entregas: 10, divergencias: null, candidatas: null, ausentes_marcadas: null, painel_confere: null, duracao_s: null }],
+        [{ entregas: "10", divergencias: -1, candidatas: 1.5, ausentes_marcadas: null, painel_confere: "sim", duracao_s: "rápido" },
+          { entregas: null, divergencias: null, candidatas: null, ausentes_marcadas: null, painel_confere: null, duracao_s: null }],
+        [{ entregas: 5, painel_confere: true, duracao_ms: 41_250, chave_nova: { a: 1 } },
+          { entregas: 5, divergencias: null, candidatas: null, ausentes_marcadas: null, painel_confere: true, duracao_s: 41.3 }],
+        [[1, 2, 3], null],
+        ["texto", null],
+        [42, null],
+        [null, null],
+      ];
+      for (const [bruto, esperado] of casos) {
+        await sql`update estado_coletor set ultima_reconciliacao_resumo = ${sql.json(bruto as never)} where id = 1`;
+        const r = await get("/api/sincronizacao");
+        assert.equal(r.status, 200, JSON.stringify(bruto));
+        assert.deepEqual(r.corpo.reconciliacao.resumo, esperado, JSON.stringify(bruto));
+      }
+      await sql`update estado_coletor set ultima_reconciliacao_resumo = null where id = 1`;
+      assert.equal((await reconciliacao()).resumo, null);
+    });
+
+    it("antes da primeira reconciliação: tudo nulo ou falso", async () => {
+      const [orig] = await sql<{ varredura_id: number; contagem_divergente_ciclos: number; painel_por_status: unknown }[]>`
+        select varredura_id, contagem_divergente_ciclos, painel_por_status from estado_coletor where id = 1`;
+      await sql`update estado_coletor set varredura_id = 0, varredura_offset = null, varredura_iniciada_em = null,
+          ultima_reconciliacao_em = null, varredura_etapa = null, varredura_total_inicial = null, ultima_reconciliacao_resumo = null,
+          varredura_passadas_complementares = 0, varredura_teve_erro = false, painel_por_status = null, contagem_divergente_ciclos = 0 where id = 1`;
+      await sql`update atividade_interface set reconciliar_pedido_em = null where id = 1`;
+      const r = await get("/api/sincronizacao");
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.corpo.reconciliacao, {
+        varredura_id: 0, varredura_offset: null, varredura_iniciada_em: null, varredura_teve_erro: false, ultima_em: null,
+        em_andamento: false, etapa: null, total_inicial: null, passadas_complementares: 0, percentual: null,
+        pedido_em: null, pedido_pendente: false, resumo: null,
+      });
+      assert.equal(r.corpo.contagem.divergente_ciclos, 0);
+      assert.equal(r.corpo.contagem.total_painel, null);
+      // E o primeiro pedido é aceito.
+      const p = await post("/api/reconciliar");
+      assert.equal(p.status, 200);
+      assert.equal(p.corpo.registrado, true);
+      assert.equal(p.corpo.reconciliacao.pedido_pendente, true, "sem varredura anterior, qualquer pedido está pendente");
+      await restaurar();
+      await sql`update estado_coletor set varredura_id = ${orig!.varredura_id}, contagem_divergente_ciclos = ${orig!.contagem_divergente_ciclos},
+          painel_por_status = ${sql.json(orig!.painel_por_status as never)} where id = 1`;
+    });
+
+    it("POST grava o pedido: pendente enquanto for mais novo que o início da última varredura", async () => {
+      await restaurar();
+      const antes = Date.now();
+      const r = await post("/api/reconciliar");
+      assert.equal(r.status, 200);
+      assert.equal(r.corpo.registrado, true);
+      const gravado = await pedidoNoBanco();
+      assert.ok(gravado && gravado.getTime() >= antes - 2000 && gravado.getTime() <= Date.now() + 2000);
+      assert.equal(r.corpo.reconciliar_pedido_em, gravado!.toISOString());
+      assert.equal(r.corpo.reconciliacao.pedido_em, gravado!.toISOString());
+      assert.equal(r.corpo.reconciliacao.pedido_pendente, true);
+      assert.equal(r.corpo.reconciliacao.em_andamento, false);
+      assert.equal((await reconciliacao()).pedido_pendente, true);
+
+      // O coletor começa a varredura: o início fica mais novo que o pedido e o pedido deixa de estar pendente.
+      await sql`update estado_coletor set varredura_etapa = 'lendo', varredura_offset = 0, varredura_iniciada_em = now() + interval '1 second' where id = 1`;
+      const andamento = await reconciliacao();
+      assert.equal(andamento.pedido_pendente, false);
+      assert.equal(andamento.em_andamento, true);
+      await restaurar();
+    });
+
+    it("idempotente: segundo pedido em menos de 30 s devolve o existente, sem regravar", async () => {
+      await restaurar();
+      const um = await post("/api/reconciliar");
+      assert.equal(um.corpo.registrado, true);
+      const instante = await pedidoNoBanco();
+      const dois = await post("/api/reconciliar");
+      const tres = await post("/api/reconciliar");
+      for (const r of [dois, tres]) {
+        assert.equal(r.status, 200);
+        assert.equal(r.corpo.registrado, false);
+        assert.equal(r.corpo.reconciliar_pedido_em, instante!.toISOString());
+        assert.equal(r.corpo.reconciliacao.pedido_pendente, true);
+      }
+      assert.equal((await pedidoNoBanco())!.getTime(), instante!.getTime());
+      // Depois de 30 s o pedido é aceito de novo.
+      await sql`update atividade_interface set reconciliar_pedido_em = now() - interval '31 seconds' where id = 1`;
+      const quatro = await post("/api/reconciliar");
+      assert.equal(quatro.corpo.registrado, true);
+      assert.ok((await pedidoNoBanco())!.getTime() > instante!.getTime() - 1);
+      await restaurar();
+    });
+
+    it("cliques simultâneos gravam um pedido só", async () => {
+      await restaurar();
+      const respostas = await Promise.all(Array.from({ length: 6 }, () => post("/api/reconciliar")));
+      assert.equal(respostas.filter((r) => r.corpo.registrado).length, 1);
+      assert.equal(new Set(respostas.map((r) => r.corpo.reconciliar_pedido_em)).size, 1);
+      await restaurar();
+    });
+
+    it("com varredura em andamento não grava pedido novo: devolve o estado", async () => {
+      await restaurar();
+      await sql`update estado_coletor set varredura_etapa = 'candidatas', varredura_iniciada_em = now() - interval '10 seconds' where id = 1`;
+      const r = await post("/api/reconciliar");
+      assert.equal(r.status, 200);
+      assert.equal(r.corpo.registrado, false);
+      assert.equal(r.corpo.reconciliar_pedido_em, null);
+      assert.equal(r.corpo.reconciliacao.em_andamento, true);
+      assert.equal(await pedidoNoBanco(), null);
+      await restaurar();
+    });
+
+    it("recusa pedido de outra origem (403) e corpo que não é JSON (415), sem gravar", async () => {
+      await restaurar();
+      const cruzado = await post("/api/reconciliar", { "sec-fetch-site": "cross-site" });
+      assert.equal(cruzado.status, 403);
+      assert.equal(cruzado.corpo.erro, "origem_nao_permitida");
+      const texto = await app.inject({ method: "POST", url: "/api/reconciliar", headers: { "content-type": "text/plain" }, payload: "x" });
+      assert.equal(texto.statusCode, 415);
+      const semTipo = await app.inject({ method: "POST", url: "/api/reconciliar" });
+      assert.equal(semTipo.statusCode, 415);
+      assert.equal(await pedidoNoBanco(), null);
+      const mesmo = await post("/api/reconciliar", { "sec-fetch-site": "same-origin" });
+      assert.equal(mesmo.status, 200);
+      assert.equal(mesmo.corpo.registrado, true);
+      await restaurar();
+    });
+
+    it("GET não aceita escrita nesta rota", async () => {
+      const r = await app.inject({ method: "GET", url: "/api/reconciliar" });
+      assert.equal(r.statusCode, 404);
+    });
+  });
+
   describe("segredos", () => {
     it("sessao_portal nunca aparece, nem envio_link nem chaves de contadores sensíveis", async () => {
       await sql`update sessao_portal set cookie_rt = 'SEGREDO-COOKIE', access_token = 'SEGREDO-TOKEN', expira_em = now() + interval '1 hour'`;

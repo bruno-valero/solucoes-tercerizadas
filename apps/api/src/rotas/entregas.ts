@@ -225,7 +225,7 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
     });
 
     /**
-     * A ÚNICA escrita da API: pede o detalhe da entrega com prioridade máxima. A regra é a mesma
+     * Uma das duas escritas da API (a outra é `POST /api/reconciliar`): pede o detalhe da entrega com prioridade máxima. A regra é a mesma
      * do coletor (`docs/plano/sincronizacao.md`): um pedido repetido só eleva a prioridade e
      * incrementa a versão; uma linha `esgotada` volta a `pendente`, sem tentativas, para já.
      *
