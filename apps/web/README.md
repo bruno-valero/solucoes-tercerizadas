@@ -28,12 +28,25 @@ O estado da navegação vive na URL (sem roteador): voltar do detalhe devolve a 
 | `placeholderData: keepPreviousData` e página, filtro e busca na URL | A lista não pisca nem perde a posição ao atualizar |
 | Linha destacada por 4 s quando o `sincronizado_em` dela muda ou ela entra na página | O avaliador vê a mudança acontecer |
 | Rótulos só aqui (`ROTULO_STATUS`); status desconhecido aparece literal, com selo tracejado | O banco guarda o status como o portal envia |
-| Ao abrir uma entrega com `historico_pendente`, chama `POST .../atualizar` uma vez e mostra "buscando histórico…" até o histórico chegar pelo polling | Nenhuma entrega aberta na demo fica com o histórico velho. Se o coletor demorar mais de 30 s, a tela diz o modo dele |
+| Ao abrir uma entrega com `historico_pendente`, chama `POST .../atualizar` e mostra "buscando histórico…" até o histórico chegar pelo polling. Se o pedido falhar, repete no próximo ciclo, no máximo 3 vezes por abertura | Nenhuma entrega aberta na demo fica com o histórico velho |
+| Se o portal falhou para a entrega, a tela diz "nova tentativa às HH:MM:SS (o portal falhou para esta entrega)"; só depois de 30 s sem essa explicação ela cita o modo do coletor | O coletor respeita o backoff do portal; não é culpa dele |
+| Linha destacada por 4 s com um prazo por código (sem timers que cancelam remoções); dados provisórios ao trocar de página não geram destaque | O destaque sempre acaba e a página inteira não pisca |
+| A caixa de busca só se alinha à URL quando a mudança vem de fora | Não engole o espaço final digitado |
+| "Todos (N)" do filtro acompanha "mostrar ausentes"; na Sincronização a linha Total bate com a soma (com "sem status" quando há) | Contagens coerentes com a lista |
+| Erros distinguem "API fora do ar", "banco indisponível" (503) e "erro no servidor" | A pessoa sabe onde está o problema |
 | `previsao_entrega` formatada rearranjando o texto `AAAA-MM-DD`, sem `new Date` | Em UTC viraria o dia anterior em -03:00 |
 | Datas em `pt-BR` e `America/Sao_Paulo`; "há X s" usa o relógio do servidor (`agora` de `/api/sincronizacao`) | Não depende do relógio do navegador |
 | Sem biblioteca de componentes, de CSS ou de roteamento; CSS próprio com tema claro e escuro | Menos dependências; visual próprio, sem copiar o do portal |
 | `@rotacerta/contratos` entra pelos subcaminhos `/api` e `/constantes` | O índice do pacote importa `node:crypto` (hash), que não vai para o navegador |
 
+## Não verificado
+
+Celular e telas estreitas, e o tema claro, **não foram verificados** (só o tema escuro, no Chrome headless). O layout usa grades flexíveis, mas não há garantia de que seja responsivo.
+
+## Testes
+
+`pnpm --filter @rotacerta/web test`: regras puras de `src/logica.ts` e `formato.ts` (destaque, caixa de busca, repetição do pedido, mensagens de espera e de erro). Não há teste de componente nem de navegador.
+
 ## Estrutura
 
-`src/api.ts` (cliente), `navegacao.ts` (URL), `consultas.ts` (queries e relógio), `formato.ts` (datas, BRL, rótulos), `Lista.tsx`, `Detalhe.tsx`, `Sincronizacao.tsx`, `estilo.css`.
+`src/api.ts` (cliente), `navegacao.ts` (URL), `consultas.ts` (queries e relógio), `formato.ts` (datas, BRL, rótulos), `logica.ts` (regras puras testadas), `Lista.tsx`, `Detalhe.tsx`, `Sincronizacao.tsx`, `estilo.css`.

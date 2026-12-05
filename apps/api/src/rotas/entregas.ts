@@ -4,6 +4,7 @@ import {
   EntregaDetalheApi,
   ListaEntregasApi,
   ParametrosListaApi,
+  ParametrosStatusApi,
   PedidoAtualizacaoApi,
   StatusApi,
   type AlertaApi,
@@ -12,6 +13,7 @@ import {
 import type { FastifyPluginAsync } from "fastify";
 import { ErroHttp, validar } from "../erros.ts";
 import { iso, isoOuNulo, numeroOuNulo, textoOuNulo } from "../conversoes.ts";
+import { detalhesSeguros } from "../seguranca.ts";
 
 /**
  * Ordenações aceitas (as do portal). O texto SQL vem desta tabela, nunca do usuário.
@@ -113,11 +115,13 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
       const ordem = sql.unsafe(ORDEM_SQL[p.ordenar]);
       const deslocamento = (p.pagina - 1) * p.por_pagina;
 
-      const [linhas, [contagem], [marca]] = await Promise.all([
-        sql<LinhaItem[]>`select ${sql.unsafe(COLUNAS_ITEM)} from entregas ${onde}
+      // Lista, total e marca na MESMA fotografia do banco: sem isso, uma gravação do coletor entre
+      // as consultas faria `total` e `itens` discordarem, e `atualizado_ate` não corresponderia à lista.
+      const [linhas, [contagem], [marca]] = await sql.begin("isolation level repeatable read read only", async (tx) => [
+        await tx<LinhaItem[]>`select ${tx.unsafe(COLUNAS_ITEM)} from entregas ${onde}
           order by ${ordem} limit ${p.por_pagina} offset ${deslocamento}`,
-        sql<{ total: number }[]>`select count(*)::bigint as total from entregas ${onde}`,
-        sql<{ marca: Date | null }[]>`select max(sincronizado_em) as marca from entregas`,
+        await tx<{ total: number }[]>`select count(*)::bigint as total from entregas ${onde}`,
+        await tx<{ marca: Date | null }[]>`select max(sincronizado_em) as marca from entregas`,
       ]);
       const total = contagem?.total ?? 0;
 
@@ -150,7 +154,7 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
         from entregas where codigo_rastreio = ${codigo}`;
       if (!linha) throw new ErroHttp(404, "nao_encontrado", `Entrega ${codigo} não encontrada.`);
 
-      const [ocorrencias, alertas] = await Promise.all([
+      const [ocorrencias, alertas, [pedidoFila]] = await Promise.all([
         sql<{ seq: number; tipo: string | null; descricao: string | null; local: string | null; ocorrido_em: Date | null }[]>`
           select seq, tipo, descricao, local, ocorrido_em from ocorrencias
           where codigo_rastreio = ${codigo} order by seq`,
@@ -167,6 +171,8 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
           }[]
         >`select id, chave, tipo, codigo_rastreio, detalhes, contagem, primeiro_em, ultimo_em
           from alertas where codigo_rastreio = ${codigo} and resolvido_em is null order by ultimo_em desc`,
+        sql<{ prioridade: number; estado: "pendente" | "esgotada"; tentativas: number; proxima_tentativa_em: Date }[]>`
+          select prioridade, estado, tentativas, proxima_tentativa_em from fila_detalhes where codigo_rastreio = ${codigo}`,
       ]);
 
       return validar(EntregaDetalheApi, {
@@ -193,12 +199,13 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
             chave: a.chave,
             tipo: a.tipo,
             codigo_rastreio: a.codigo_rastreio,
-            detalhes: a.detalhes,
+            detalhes: detalhesSeguros(a.detalhes),
             contagem: a.contagem,
             primeiro_em: iso(a.primeiro_em),
             ultimo_em: iso(a.ultimo_em),
           }),
         ),
+        fila: pedidoFila ? { ...pedidoFila, proxima_tentativa_em: iso(pedidoFila.proxima_tentativa_em) } : null,
       });
     });
 
@@ -206,46 +213,87 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
      * A ÚNICA escrita da API: pede o detalhe da entrega com prioridade máxima. A regra é a mesma
      * do coletor (`docs/plano/sincronizacao.md`): um pedido repetido só eleva a prioridade e
      * incrementa a versão; uma linha `esgotada` volta a `pendente`, sem tentativas, para já.
-     * É um único comando (INSERT ... SELECT ... ON CONFLICT): sem corrida entre checar e gravar,
-     * e `SELECT ... FROM entregas` faz um código inexistente não inserir nada (404).
+     *
+     * Cuidados:
+     * - Um único comando (INSERT ... SELECT ... ON CONFLICT): sem corrida entre checar e gravar,
+     *   e `SELECT ... FROM entregas` faz um código inexistente não inserir nada (404).
+     * - Pedido repetido em menos de 10 s (a linha já é `pendente`, prioridade 0): não mexe em
+     *   `versao` nem em `solicitado_em`. Sem isso, cliques repetidos mandariam o coletor
+     *   rebuscar a mesma entrega em vez de só atender o pedido já feito.
+     * - O backoff de uma linha `pendente` NÃO é furado: se o portal falhou para essa entrega,
+     *   `proxima_tentativa_em` fica no futuro (furá-lo seria ser mau cliente). A resposta informa
+     *   a hora, e a interface diz que o portal falhou, em vez de culpar o coletor.
+     * - Ao virar prioridade 0, `ordem = 0`: dentro da prioridade 0 vale a ordem de chegada.
+     * - Defesa contra CSRF: recusa `Sec-Fetch-Site: cross-site` (403) e exige
+     *   `Content-Type: application/json` (415), o que obriga o navegador a um preflight.
      * No `DO UPDATE`, todo `fila_detalhes.x` à direita é o valor ANTES da atualização.
      */
     app.post<{ Params: { codigo: string } }>("/api/entregas/:codigo/atualizar", async (req) => {
+      if (req.headers["sec-fetch-site"] === "cross-site") {
+        throw new ErroHttp(403, "origem_nao_permitida", "Pedido de outra origem recusado.");
+      }
+      if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+        throw new ErroHttp(415, "tipo_de_conteudo", "Use Content-Type: application/json.");
+      }
       const codigo = req.params.codigo;
       const [pedido] = await sql<
-        { codigo_rastreio: string; prioridade: number; estado: "pendente" | "esgotada"; versao: number; solicitado_em: Date }[]
+        {
+          codigo_rastreio: string;
+          prioridade: number;
+          estado: "pendente" | "esgotada";
+          versao: number;
+          solicitado_em: Date;
+          tentativas: number;
+          proxima_tentativa_em: Date;
+        }[]
       >`
         insert into fila_detalhes (codigo_rastreio, prioridade, ordem, motivo, estado, versao, solicitado_em, tentativas, proxima_tentativa_em)
         select codigo_rastreio, 0, 0, 'interface', 'pendente', 1, now(), 0, now()
         from entregas where codigo_rastreio = ${codigo}
         on conflict (codigo_rastreio) do update set
           prioridade = least(fila_detalhes.prioridade, 0),
-          versao = fila_detalhes.versao + 1,
+          ordem = case when fila_detalhes.prioridade > 0 then 0 else fila_detalhes.ordem end,
+          versao = case when fila_detalhes.estado = 'pendente' and fila_detalhes.prioridade = 0
+                          and fila_detalhes.solicitado_em > now() - interval '10 seconds'
+                        then fila_detalhes.versao else fila_detalhes.versao + 1 end,
           motivo = 'interface',
-          solicitado_em = now(),
+          solicitado_em = case when fila_detalhes.estado = 'pendente' and fila_detalhes.prioridade = 0
+                                 and fila_detalhes.solicitado_em > now() - interval '10 seconds'
+                               then fila_detalhes.solicitado_em else now() end,
           estado = 'pendente',
           tentativas = case when fila_detalhes.estado = 'esgotada' then 0 else fila_detalhes.tentativas end,
           proxima_tentativa_em = case when fila_detalhes.estado = 'esgotada' then now() else fila_detalhes.proxima_tentativa_em end
-        returning codigo_rastreio, prioridade, estado, versao, solicitado_em`;
+        returning codigo_rastreio, prioridade, estado, versao, solicitado_em, tentativas, proxima_tentativa_em`;
       if (!pedido) throw new ErroHttp(404, "nao_encontrado", `Entrega ${codigo} não encontrada.`);
-      return validar(PedidoAtualizacaoApi, { ...pedido, solicitado_em: iso(pedido.solicitado_em) });
+      return validar(PedidoAtualizacaoApi, {
+        ...pedido,
+        solicitado_em: iso(pedido.solicitado_em),
+        proxima_tentativa_em: iso(pedido.proxima_tentativa_em),
+      });
     });
 
-    /** Os status que existem no banco, para o filtro da interface (não há lista fixa). */
-    app.get("/api/status", async () => {
-      const [linhas, [totais]] = await Promise.all([
-        sql<{ status: string; total: number }[]>`
+    /**
+     * Os status que existem no banco, para o filtro da interface (não há lista fixa). Com
+     * `incluir_ausentes=true` as ausentes entram nas contagens, como na lista; `ausentes` é sempre
+     * o total delas.
+     */
+    app.get("/api/status", async (req) => {
+      const analise = ParametrosStatusApi.safeParse(req.query);
+      if (!analise.success) throw new ErroHttp(400, "parametros_invalidos", "incluir_ausentes inválido.");
+      const filtro = analise.data.incluir_ausentes ? sql`true` : sql`not ausente_no_portal`;
+      const [linhas, [totais]] = await sql.begin("isolation level repeatable read read only", async (tx) => [
+        await tx<{ status: string; total: number }[]>`
           select status, count(*)::bigint as total from entregas
-          where not ausente_no_portal and status is not null
+          where ${filtro} and status is not null
           group by status order by total desc, status`,
-        sql<{ visiveis: number; ausentes: number }[]>`
-          select count(*) filter (where not ausente_no_portal)::bigint as visiveis,
+        await tx<{ contadas: number; ausentes: number }[]>`
+          select count(*) filter (where ${filtro})::bigint as contadas,
                  count(*) filter (where ausente_no_portal)::bigint as ausentes
           from entregas`,
       ]);
       return validar(StatusApi, {
         itens: linhas,
-        total: totais?.visiveis ?? 0,
+        total: totais?.contadas ?? 0,
         ausentes: totais?.ausentes ?? 0,
       });
     });

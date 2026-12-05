@@ -1,6 +1,8 @@
 /** Página "Sincronização": o retrato do coletor, atualizado sozinho. */
 import type { RotaSaudeApi, SincronizacaoApi } from "@rotacerta/contratos/api";
+import { ErroDaApi } from "./api.ts";
 import { Aviso, Carregando } from "./componentes.tsx";
+import { descreverErro } from "./logica.ts";
 import { useAgora, useSincronizacao } from "./consultas.ts";
 import { formatarDataHora, formatarDataHoraSegundos, formatarInteiro, haQuanto, ordenarStatus, rotuloStatus } from "./formato.ts";
 import { hrefDoDetalhe, navegar } from "./navegacao.ts";
@@ -44,14 +46,17 @@ export function Sincronizacao() {
   const d = consulta.data;
 
   if (consulta.isPending) return <Carregando />;
-  if (!d) return <Aviso tipo="erro">Não foi possível carregar a sincronização: {consulta.error?.message}</Aviso>;
+  const descricaoErro = consulta.error
+    ? descreverErro(consulta.error instanceof ErroDaApi ? consulta.error.status : undefined, consulta.error.message)
+    : "";
+  if (!d) return <Aviso tipo="erro">Não foi possível carregar a sincronização. {descricaoErro}</Aviso>;
 
   const modo = d.coletor.modo ? (MODOS[d.coletor.modo] ?? { rotulo: d.coletor.modo, classe: "neutro", explicacao: "Modo novo do coletor." }) : null;
 
   return (
     <section>
       <h2>Sincronização</h2>
-      {consulta.isError && <Aviso tipo="alerta">Sem resposta da API; mostrando os últimos dados recebidos. Tentando de novo…</Aviso>}
+      {consulta.isError && <Aviso tipo="alerta">{descricaoErro} Mostrando os últimos dados recebidos; tentando de novo…</Aviso>}
       <div className="grade-sinc">
         <div className="cartao">
           <h3>Coletor</h3>
@@ -98,6 +103,30 @@ export function Sincronizacao() {
             <Linha rotulo="Ausentes no portal" valor={formatarInteiro(d.entregas.ausentes)} />
             <Linha rotulo="Formato inesperado" valor={formatarInteiro(d.entregas.formato_inesperado)} />
           </dl>
+          {d.entregas.ausentes_itens.length > 0 && (
+            <details>
+              <summary>Quais estão ausentes{d.entregas.ausentes > d.entregas.ausentes_itens.length ? ` (primeiras ${d.entregas.ausentes_itens.length})` : ""}</summary>
+              <ul className="alertas">
+                {d.entregas.ausentes_itens.map((a) => (
+                  <li key={a.codigo_rastreio}>
+                    <LinkEntrega codigo={a.codigo_rastreio} /> <span className="discreto">· desde {formatarDataHora(a.ausente_desde)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {d.entregas.formato_inesperado_itens.length > 0 && (
+            <details>
+              <summary>Quais têm formato inesperado{d.entregas.formato_inesperado > d.entregas.formato_inesperado_itens.length ? ` (primeiras ${d.entregas.formato_inesperado_itens.length})` : ""}</summary>
+              <ul className="alertas">
+                {d.entregas.formato_inesperado_itens.map((f) => (
+                  <li key={f.codigo_rastreio}>
+                    <LinkEntrega codigo={f.codigo_rastreio} /> <span className="discreto">· {f.campos_invalidos.join(", ") || "campo não identificado"}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       </div>
 
@@ -131,6 +160,18 @@ export function Sincronizacao() {
           <p>
             <strong>{formatarInteiro(d.fila.pendentes)}</strong> pendentes · <strong>{formatarInteiro(d.fila.esgotadas)}</strong> esgotadas
           </p>
+          {d.fila.esgotadas_itens.length > 0 && (
+            <details>
+              <summary>Esgotadas ({formatarInteiro(d.fila.esgotadas)})</summary>
+              <ul className="alertas">
+                {d.fila.esgotadas_itens.map((e) => (
+                  <li key={e.codigo_rastreio}>
+                    <LinkEntrega codigo={e.codigo_rastreio} /> <span className="discreto">· {e.tentativas} tentativas{e.ultimo_erro ? ` · ${e.ultimo_erro}` : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {d.fila.por_prioridade.length === 0 ? (
             <p className="discreto">Fila vazia.</p>
           ) : (
@@ -173,6 +214,13 @@ export function Sincronizacao() {
                   <td className="num">{i.painel === null ? "—" : formatarInteiro(i.painel)}</td>
                 </tr>
               ))}
+              {d.contagem.sem_status > 0 && (
+                <tr className="linha-diverge">
+                  <td>sem status (formato inesperado)</td>
+                  <td className="num">{formatarInteiro(d.contagem.sem_status)}</td>
+                  <td className="num">—</td>
+                </tr>
+              )}
               <tr className="linha-total">
                 <td>Total</td>
                 <td className="num">{formatarInteiro(d.contagem.total_local)}</td>
@@ -199,15 +247,7 @@ export function Sincronizacao() {
                 {a.codigo_rastreio && (
                   <>
                     {" "}
-                    <a
-                      href={hrefDoDetalhe(a.codigo_rastreio)}
-                      onClick={(ev) => {
-                        ev.preventDefault();
-                        navegar(hrefDoDetalhe(a.codigo_rastreio!));
-                      }}
-                    >
-                      {a.codigo_rastreio}
-                    </a>
+                    <LinkEntrega codigo={a.codigo_rastreio} />
                   </>
                 )}
                 <span className="discreto"> · {haQuanto(a.ultimo_em, agora)}</span>
@@ -223,12 +263,26 @@ export function Sincronizacao() {
           <h3>Contadores do coletor</h3>
           <dl className="contadores">
             {Object.entries(d.contadores).map(([k, v]) => (
-              <Linha key={k} rotulo={k.replaceAll("_", " ")} valor={typeof v === "number" ? formatarInteiro(v) : String(v)} />
+              <Linha key={k} rotulo={k.replaceAll("_", " ")} valor={formatarInteiro(v)} />
             ))}
           </dl>
         </div>
       )}
     </section>
+  );
+}
+
+function LinkEntrega({ codigo }: { codigo: string }) {
+  return (
+    <a
+      href={hrefDoDetalhe(codigo)}
+      onClick={(ev) => {
+        ev.preventDefault();
+        navegar(hrefDoDetalhe(codigo));
+      }}
+    >
+      {codigo}
+    </a>
   );
 }
 

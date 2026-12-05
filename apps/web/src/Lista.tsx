@@ -2,14 +2,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { EntregaItem } from "@rotacerta/contratos/api";
-import { listarEntregas, type FiltrosLista } from "./api.ts";
+import { ErroDaApi, listarEntregas, type FiltrosLista } from "./api.ts";
 import { Aviso, Carregando, SeloStatus } from "./componentes.tsx";
 import { INTERVALO_MS, useAgora, useStatus } from "./consultas.ts";
 import { formatarData, formatarDataHora, formatarInteiro, haQuanto, ordenarStatus, rotuloStatus } from "./formato.ts";
+import { caixaPrecisaDeSincronizar, codigosQueMudaram, descreverErro, destaquesAtivos, registrarDestaques } from "./logica.ts";
 import { filtrosDe, hrefDaLista, hrefDoDetalhe, navegar, useHref } from "./navegacao.ts";
-
-/** Quanto tempo uma linha que mudou fica destacada. */
-const DESTAQUE_MS = 4_000;
 
 const ORDENACOES: { valor: FiltrosLista["ordenar"]; rotulo: string }[] = [
   { valor: "-criado_em", rotulo: "Mais recentes (registro)" },
@@ -18,35 +16,27 @@ const ORDENACOES: { valor: FiltrosLista["ordenar"]; rotulo: string }[] = [
 ];
 
 /**
- * Descobre quais linhas mudaram entre uma atualização automática e a anterior (mesma consulta):
- * as que ganharam um `sincronizado_em` novo ou que entraram na página.
+ * Linhas que mudaram entre uma atualização automática e a anterior (mesma consulta): as que
+ * ganharam um `sincronizado_em` novo ou que entraram na página. Cada código tem o seu prazo
+ * (ver `registrarDestaques`), então o destaque sempre acaba. Dados provisórios (a página
+ * anterior mostrada enquanto a nova carrega) são ignorados.
  */
-function useLinhasQueMudaram(itens: EntregaItem[] | undefined, chaveConsulta: string): Set<string> {
+function useLinhasQueMudaram(itens: EntregaItem[] | undefined, chaveConsulta: string, provisorio: boolean): Set<string> {
   const anterior = useRef<{ chave: string; mapa: Map<string, string> } | null>(null);
-  const [mudaram, setMudaram] = useState<Set<string>>(new Set());
+  const [prazos, setPrazos] = useState<ReadonlyMap<string, number>>(new Map());
 
   useEffect(() => {
-    if (!itens) return;
+    if (!itens || provisorio) return;
     const mapa = new Map(itens.map((i) => [i.codigo_rastreio, i.sincronizado_em]));
     const antes = anterior.current;
     anterior.current = { chave: chaveConsulta, mapa };
     // Primeira carga, ou outra página/filtro: nada para comparar.
-    if (!antes || antes.chave !== chaveConsulta) return;
-    const novos = new Set<string>();
-    for (const [codigo, sincronizado] of mapa) if (antes.mapa.get(codigo) !== sincronizado) novos.add(codigo);
-    if (novos.size === 0) return;
-    setMudaram((atual) => new Set([...atual, ...novos]));
-    const id = setTimeout(() => {
-      setMudaram((atual) => {
-        const resto = new Set(atual);
-        for (const c of novos) resto.delete(c);
-        return resto;
-      });
-    }, DESTAQUE_MS);
-    return () => clearTimeout(id);
-  }, [itens, chaveConsulta]);
+    const mudaram = antes && antes.chave === chaveConsulta ? codigosQueMudaram(antes.mapa, mapa) : [];
+    if (mudaram.length > 0) setPrazos((atuais) => registrarDestaques(atuais, mudaram, Date.now()));
+  }, [itens, chaveConsulta, provisorio]);
 
-  return mudaram;
+  // A tela re-renderiza todo segundo (`useAgora`), o que basta para o destaque expirar.
+  return destaquesAtivos(prazos, Date.now());
 }
 
 export function Lista() {
@@ -56,12 +46,21 @@ export function Lista() {
 
   // A caixa de busca tem estado próprio para digitar sem a URL (e a consulta) mudarem a cada tecla.
   const [textoBusca, setTextoBusca] = useState(filtros.busca);
-  useEffect(() => setTextoBusca(filtros.busca), [filtros.busca]);
+  const filtrosAtuais = useRef(filtros);
+  filtrosAtuais.current = filtros;
+  // URL -> caixa só quando a mudança veio de fora; senão o espaço final digitado seria engolido.
   useEffect(() => {
-    if (textoBusca.trim() === filtros.busca) return;
-    const id = setTimeout(() => navegar(hrefDaLista({ ...filtros, busca: textoBusca.trim(), pagina: 1 }), true), 350);
+    if (caixaPrecisaDeSincronizar(filtros.busca, textoBusca)) setTextoBusca(filtros.busca);
+  }, [filtros.busca]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Caixa -> URL com atraso, lendo os filtros DE AGORA (não os de quando a tecla foi apertada).
+  useEffect(() => {
+    const id = setTimeout(() => {
+      const atuais = filtrosAtuais.current;
+      const nova = textoBusca.trim();
+      if (nova !== atuais.busca) navegar(hrefDaLista({ ...atuais, busca: nova, pagina: 1 }), true);
+    }, 350);
     return () => clearTimeout(id);
-  }, [textoBusca]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [textoBusca]);
 
   const chave = JSON.stringify(filtros);
   const consulta = useQuery({
@@ -70,9 +69,9 @@ export function Lista() {
     refetchInterval: INTERVALO_MS,
     placeholderData: keepPreviousData, // sem piscar ao trocar de página, filtro ou durante a atualização
   });
-  const status = useStatus();
+  const status = useStatus(filtros.ausentes);
   const dados = consulta.data;
-  const mudaram = useLinhasQueMudaram(dados?.itens, chave);
+  const mudaram = useLinhasQueMudaram(dados?.itens, chave, consulta.isPlaceholderData);
 
   // Se a lista encolheu e a página pedida deixou de existir, volta para a última.
   useEffect(() => {
@@ -137,8 +136,8 @@ export function Lista() {
         </span>
       </div>
 
-      {consulta.isError && !dados && <Aviso tipo="erro">Não foi possível carregar a lista: {consulta.error.message}</Aviso>}
-      {consulta.isError && dados && <Aviso tipo="alerta">Sem resposta da API; mostrando os últimos dados recebidos. Tentando de novo…</Aviso>}
+      {consulta.isError && !dados && <Aviso tipo="erro">Não foi possível carregar a lista. {mensagemDeErro(consulta.error)}</Aviso>}
+      {consulta.isError && dados && <Aviso tipo="alerta">{mensagemDeErro(consulta.error)} Mostrando os últimos dados recebidos; tentando de novo…</Aviso>}
       {consulta.isPending && <Carregando />}
 
       {dados && (
@@ -194,6 +193,10 @@ export function Lista() {
       )}
     </section>
   );
+}
+
+function mensagemDeErro(erro: Error): string {
+  return descreverErro(erro instanceof ErroDaApi ? erro.status : undefined, erro.message);
 }
 
 function LinhaEntrega({ entrega: e, mudou }: { entrega: EntregaItem; mudou: boolean }) {

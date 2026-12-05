@@ -3,13 +3,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { EntregaDetalheApi, OcorrenciaApi } from "@rotacerta/contratos/api";
 import { buscarEntrega, ErroDaApi, pedirAtualizacao } from "./api.ts";
+import { deveSolicitar, descreverErro, explicarEspera, type EstadoPedido } from "./logica.ts";
 import { Aviso, Carregando, SeloStatus } from "./componentes.tsx";
 import { INTERVALO_MS, useAgora, useSincronizacao } from "./consultas.ts";
-import { formatarData, formatarDataHora, formatarDataHoraSegundos, formatarInteiro, formatarPeso, formatarReais, haQuanto } from "./formato.ts";
+import { formatarData, formatarDataHora, formatarDataHoraSegundos, formatarHoraSegundos, formatarInteiro, formatarPeso, formatarReais, haQuanto } from "./formato.ts";
 import { voltar } from "./navegacao.ts";
-
-/** Códigos para os quais esta aba já pediu a atualização: um pedido por abertura, não um por consulta. */
-const jaPedidos = new Set<string>();
 
 /** Depois deste tempo sem o histórico chegar, a tela explica que o coletor ainda não atendeu. */
 const DEMORA_MS = 30_000;
@@ -25,18 +23,30 @@ export function Detalhe({ codigo }: { codigo: string }) {
   });
   const entrega = consulta.data;
 
-  // Pede o detalhe com prioridade máxima ao abrir uma entrega com histórico pendente.
+  // Pede o detalhe com prioridade máxima ao abrir uma entrega com histórico pendente: um pedido
+  // por abertura. Se falhar, repete no próximo ciclo do polling, no máximo MAX_PEDIDOS vezes.
+  // O estado vive num ref do componente (que é recriado a cada abertura, pois tem `key={codigo}`).
   const pedido = useMutation({ mutationFn: () => pedirAtualizacao(codigo) });
+  const estadoPedido = useRef<EstadoPedido>({ feitos: 0, ultimoFalhou: false, emAndamento: false });
   const desde = useRef<number | null>(null);
   const pendente = entrega?.historico_pendente === true;
   useEffect(() => {
-    if (!pendente || jaPedidos.has(codigo)) return;
-    jaPedidos.add(codigo);
-    desde.current = Date.now();
-    pedido.mutate(undefined, { onError: () => jaPedidos.delete(codigo) });
-  }, [pendente, codigo]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Ao sair e voltar, abrir de novo conta como uma nova abertura.
-  useEffect(() => () => void jaPedidos.delete(codigo), [codigo]);
+    if (!deveSolicitar(pendente, estadoPedido.current)) return;
+    const e = estadoPedido.current;
+    e.feitos += 1;
+    e.emAndamento = true;
+    desde.current ??= Date.now();
+    pedido.mutate(undefined, {
+      onSuccess: () => {
+        e.emAndamento = false;
+        e.ultimoFalhou = false;
+      },
+      onError: () => {
+        e.emAndamento = false;
+        e.ultimoFalhou = true;
+      },
+    });
+  }, [pendente, consulta.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!pendente) desde.current = null;
   }, [pendente]);
@@ -53,13 +63,15 @@ export function Detalhe({ codigo }: { codigo: string }) {
     return (
       <section>
         {botaoVoltar}
-        <Aviso tipo="erro">{naoExiste ? `Entrega ${codigo} não encontrada.` : `Não foi possível carregar a entrega: ${consulta.error.message}`}</Aviso>
+        <Aviso tipo="erro">{naoExiste ? `Entrega ${codigo} não encontrada.` : `Não foi possível carregar a entrega. ${descreverErro(consulta.error instanceof ErroDaApi ? consulta.error.status : undefined, consulta.error.message)}`}</Aviso>
       </section>
     );
   }
   if (!entrega) return null;
 
-  const demorou = pendente && desde.current !== null && Date.now() - desde.current > DEMORA_MS;
+  // Se o portal falhou para esta entrega, o coletor está respeitando o backoff: não é culpa dele.
+  const espera = explicarEspera(entrega.fila, agora, formatarHoraSegundos);
+  const demorou = pendente && !espera && desde.current !== null && Date.now() - desde.current > DEMORA_MS;
   const modo = sinc.data?.coletor.modo;
 
   return (
@@ -76,7 +88,7 @@ export function Detalhe({ codigo }: { codigo: string }) {
         </div>
       </header>
 
-      {consulta.isError && <Aviso tipo="alerta">Sem resposta da API; mostrando os últimos dados recebidos. Tentando de novo…</Aviso>}
+      {consulta.isError && <Aviso tipo="alerta">{descreverErro(consulta.error instanceof ErroDaApi ? consulta.error.status : undefined, consulta.error.message)} Mostrando os últimos dados recebidos; tentando de novo…</Aviso>}
       {entrega.ausente_no_portal && (
         <Aviso tipo="alerta">
           Esta entrega não aparece mais no portal (ausente desde {formatarDataHora(entrega.ausente_desde)}). Os dados abaixo são os últimos que o portal informou.
@@ -91,7 +103,8 @@ export function Detalhe({ codigo }: { codigo: string }) {
       {pendente && (
         <Aviso tipo="info">
           <strong>Buscando histórico…</strong> O histórico completo desta entrega está sendo atualizado a partir do portal.
-          {pedido.isError && " Não foi possível pedir a atualização agora."}
+          {pedido.isError && estadoPedido.current.feitos >= 3 && " Não foi possível pedir a atualização agora."}
+          {espera && ` ${espera}`}
           {demorou && ` Ainda aguardando o coletor${modo ? ` (modo: ${modo})` : ""}; veja a página Sincronização.`}
         </Aviso>
       )}

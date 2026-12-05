@@ -1,23 +1,23 @@
 /**
  * Testes da API contra um Postgres de teste semeado.
  *
- * Precisam de DATABASE_URL_TESTE (banco com as migrações aplicadas); sem ela, são pulados.
- * ATENÇÃO: o semeador APAGA entregas, ocorrências, fila e alertas desse banco. Nunca aponte
- * para um banco com dados que importam. Tudo fica num arquivo só porque os testes compartilham
- * o banco (o `node --test` roda arquivos em paralelo).
+ * `DATABASE_URL_TESTE` é só a URL do SERVIDOR (como nos demais testes do projeto). O apoio de
+ * `packages/banco/test/apoio.ts` cria um banco temporário próprio, já migrado (cópia de um
+ * modelo), e o apaga no fim: nenhum banco existente é tocado. Sem a variável, o suíte é pulado.
+ * Tudo fica num arquivo só porque os testes seguem uma ordem sobre o mesmo banco semeado.
  */
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { criarConexao, type Conexao } from "@rotacerta/banco";
 import type { FastifyInstance } from "fastify";
-import { criarApp } from "../src/app.ts";
+import { criarBancoMigrado, encerrarBancos, PULAR, type BancoTeste } from "../../../packages/banco/test/apoio.ts";
 import { semear } from "../scripts/semear.ts";
-
-const URL_TESTE = process.env.DATABASE_URL_TESTE;
+import { criarApp } from "../src/app.ts";
 
 type Corpo = Record<string, any>;
 
-describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE não definida" }, () => {
+describe("API (banco de teste)", { skip: PULAR }, () => {
+  let banco: BancoTeste;
   let sql: Conexao;
   let app: FastifyInstance;
   let casos: Awaited<ReturnType<typeof semear>>["casos"];
@@ -26,8 +26,8 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
     const r = await app.inject({ method: "GET", url });
     return { status: r.statusCode, corpo: r.json() };
   };
-  const post = async (url: string): Promise<{ status: number; corpo: Corpo }> => {
-    const r = await app.inject({ method: "POST", url });
+  const post = async (url: string, cabecalhos: Record<string, string> = {}): Promise<{ status: number; corpo: Corpo }> => {
+    const r = await app.inject({ method: "POST", url, headers: { "content-type": "application/json", ...cabecalhos }, payload: "{}" });
     return { status: r.statusCode, corpo: r.json() };
   };
   const contar = async (onde: string) => {
@@ -36,18 +36,21 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
   };
 
   before(async () => {
-    sql = criarConexao(URL_TESTE);
+    banco = await criarBancoMigrado();
+    sql = banco.sql;
     try {
       casos = (await semear(sql, { total: 300, semente: 7 })).casos;
       app = await criarApp(sql);
     } catch (erro) {
-      await sql.end({ timeout: 1 });
+      await banco.apagar();
+      await encerrarBancos();
       throw erro;
     }
   });
   after(async () => {
     await app.close();
-    await sql.end({ timeout: 5 });
+    await banco.apagar();
+    await encerrarBancos();
   });
 
   describe("GET /api/entregas", () => {
@@ -241,7 +244,7 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
       assert.equal(await fila("RCNAOEXISTE"), undefined);
     });
 
-    it("pede o detalhe com prioridade 0 e é idempotente (uma linha, versão sobe)", async () => {
+    it("pede o detalhe com prioridade 0 e é idempotente (uma linha; repetido em 10 s não sobe a versão)", async () => {
       const codigo = casos.historico_pendente[4]!;
       assert.equal(await fila(codigo), undefined);
       const antes = await contar("true");
@@ -251,7 +254,12 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
       assert.equal(um.corpo.estado, "pendente");
       assert.equal(um.corpo.versao, 1);
       const dois = await post(`/api/entregas/${codigo}/atualizar`);
-      assert.equal(dois.corpo.versao, 2);
+      assert.equal(dois.corpo.versao, 1, "dentro da janela de 10 s a versão não sobe");
+      assert.equal(dois.corpo.solicitado_em, um.corpo.solicitado_em);
+      // Fora da janela, um novo pedido conta de novo.
+      await sql`update fila_detalhes set solicitado_em = now() - interval '30 seconds' where codigo_rastreio = ${codigo}`;
+      const tres = await post(`/api/entregas/${codigo}/atualizar`);
+      assert.equal(tres.corpo.versao, 2);
       const [{ n }] = await sql<{ n: number }[]>`select count(*)::bigint as n from fila_detalhes where codigo_rastreio = ${codigo}`;
       assert.equal(n, 1);
       const linha = await fila(codigo);
@@ -260,12 +268,46 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
       assert.equal(await contar("true"), antes, "a API não altera entregas");
     });
 
-    it("eleva a prioridade de um pedido que já estava na fila (3 -> 0)", async () => {
+    it("eleva a prioridade de um pedido que já estava na fila (3 -> 0) e zera a ordem", async () => {
       const [{ codigo_rastreio: codigo }] = await sql<{ codigo_rastreio: string }[]>`
-        select codigo_rastreio from fila_detalhes where prioridade = 3 limit 1`;
+        select codigo_rastreio from fila_detalhes where prioridade = 3 and ordem <> 0 limit 1`;
+      const antes = await fila(codigo!);
       const r = await post(`/api/entregas/${codigo}/atualizar`);
       assert.equal(r.corpo.prioridade, 0);
-      assert.equal((await fila(codigo!))!.prioridade, 0);
+      const depois = (await fila(codigo!))!;
+      assert.equal(depois.prioridade, 0);
+      assert.equal(depois.ordem, 0);
+      assert.equal(depois.versao, antes!.versao + 1);
+    });
+
+    it("mantém o backoff de uma entrega em que o portal falhou e informa a hora", async () => {
+      const [{ codigo_rastreio: codigo }] = await sql<{ codigo_rastreio: string }[]>`
+        select codigo_rastreio from fila_detalhes where prioridade = 2 and estado = 'pendente' limit 1`;
+      await sql`update fila_detalhes set tentativas = 2, proxima_tentativa_em = now() + interval '5 minutes' where codigo_rastreio = ${codigo!}`;
+      const antes = await fila(codigo!);
+      const r = await post(`/api/entregas/${codigo}/atualizar`);
+      assert.equal(r.status, 200);
+      assert.equal(r.corpo.prioridade, 0);
+      assert.equal(r.corpo.tentativas, 2);
+      assert.equal(r.corpo.proxima_tentativa_em, antes!.proxima_tentativa_em.toISOString(), "o backoff não é furado");
+      assert.ok(Date.parse(r.corpo.proxima_tentativa_em) > Date.now() + 4 * 60_000);
+      // O detalhe da entrega expõe o mesmo, para a interface explicar a espera.
+      const d = (await get(`/api/entregas/${codigo}`)).corpo;
+      assert.equal(d.fila.tentativas, 2);
+      assert.equal(d.fila.proxima_tentativa_em, r.corpo.proxima_tentativa_em);
+    });
+
+    it("recusa pedido de outra origem (403) e corpo que não é JSON (415)", async () => {
+      const codigo = casos.historico_pendente[5]!;
+      const cruzado = await post(`/api/entregas/${codigo}/atualizar`, { "sec-fetch-site": "cross-site" });
+      assert.equal(cruzado.status, 403);
+      assert.equal(cruzado.corpo.erro, "origem_nao_permitida");
+      const mesmo = await post(`/api/entregas/${codigo}/atualizar`, { "sec-fetch-site": "same-origin" });
+      assert.equal(mesmo.status, 200);
+      const texto = await app.inject({ method: "POST", url: `/api/entregas/${codigo}/atualizar`, headers: { "content-type": "text/plain" }, payload: "x" });
+      assert.equal(texto.statusCode, 415);
+      const semTipo = await app.inject({ method: "POST", url: `/api/entregas/${codigo}/atualizar` });
+      assert.equal(semTipo.statusCode, 415);
     });
 
     it("reabre uma entrega esgotada: pendente, sem tentativas, para já", async () => {
@@ -303,6 +345,18 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
     });
   });
 
+  describe("GET /api/status com incluir_ausentes", () => {
+    it("as contagens acompanham o critério da lista", async () => {
+      const sem = (await get("/api/status")).corpo;
+      const com = (await get("/api/status?incluir_ausentes=true")).corpo;
+      assert.equal(com.total, sem.total + 3);
+      assert.equal(com.total, (await get("/api/entregas?incluir_ausentes=true")).corpo.total);
+      assert.equal(sem.total, (await get("/api/entregas")).corpo.total);
+      assert.equal(com.ausentes, 3);
+      assert.equal((await get("/api/status?incluir_ausentes=talvez")).status, 200, "valor desconhecido vira falso, como na lista");
+    });
+  });
+
   describe("GET /api/sincronizacao", () => {
     it("traz modo, carga, rotas, fila, contagem local × painel e alertas", async () => {
       const { status, corpo } = await get("/api/sincronizacao");
@@ -324,6 +378,31 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
       assert.equal(corpo.alertas.abertos, 3, "o alerta resolvido não conta");
       assert.equal(corpo.alertas.itens.length, 3);
       assert.equal(corpo.conta.nome_empresa, "Empresa de Desenvolvimento Ltda");
+    });
+
+    it("a linha Total bate com a soma das linhas (mais as entregas sem status)", async () => {
+      const { corpo } = await get("/api/sincronizacao");
+      const somaLocal = corpo.contagem.itens.reduce((s: number, i: Corpo) => s + i.local, 0);
+      assert.equal(somaLocal + corpo.contagem.sem_status, corpo.contagem.total_local);
+      const somaPainel = corpo.contagem.itens.reduce((s: number, i: Corpo) => s + (i.painel ?? 0), 0);
+      assert.equal(somaPainel, corpo.contagem.total_painel);
+      // Uma entrega sem status entra na linha "sem status", não some do total.
+      const [{ codigo_rastreio: c }] = await sql<{ codigo_rastreio: string }[]>`select codigo_rastreio from entregas where status = 'entregue' and not ausente_no_portal limit 1`;
+      await sql`update entregas set status = null where codigo_rastreio = ${c!}`;
+      const depois = (await get("/api/sincronizacao")).corpo;
+      assert.equal(depois.contagem.sem_status, 1);
+      assert.equal(depois.contagem.itens.reduce((s: number, i: Corpo) => s + i.local, 0) + 1, depois.contagem.total_local);
+      await sql`update entregas set status = 'entregue' where codigo_rastreio = ${c!}`;
+    });
+
+    it("lista as entregas ausentes e as de formato inesperado, com os campos inválidos", async () => {
+      const { corpo } = await get("/api/sincronizacao");
+      assert.deepEqual(corpo.entregas.ausentes_itens.map((a: Corpo) => a.codigo_rastreio).sort(), [...casos.ausentes].sort());
+      assert.ok(corpo.entregas.ausentes_itens.every((a: Corpo) => a.ausente_desde));
+      const porCodigo = Object.fromEntries(corpo.entregas.formato_inesperado_itens.map((f: Corpo) => [f.codigo_rastreio, f.campos_invalidos]));
+      assert.deepEqual(porCodigo[casos.formato_inesperado[0]!], ["valor_frete"]);
+      assert.equal(corpo.entregas.formato_inesperado_itens.length, 3);
+      assert.equal(corpo.fila.esgotadas_itens.length, corpo.fila.esgotadas);
     });
 
     it("com o coletor em espera ou parado continua respondendo", async () => {
@@ -354,9 +433,69 @@ describe("API (banco de teste)", { skip: URL_TESTE ? false : "DATABASE_URL_TESTE
       }
       const sinc = (await get("/api/sincronizacao")).corpo;
       assert.equal(sinc.contadores.requisicoes, 5);
-      assert.equal(sinc.contadores.ok, true);
+      assert.equal("ok" in sinc.contadores, false, "só números saem em contadores");
       assert.equal("token_novo" in sinc.contadores, false);
       await sql`update sessao_portal set cookie_rt = null, access_token = null, expira_em = null`;
+    });
+  });
+
+  describe("texto livre e dados estranhos do coletor", () => {
+    const SEGREDOS = ["eyJhbGciOi.eyJzdWIiOiIx.assinatura123", "Bearer tokenzinho99", "rc_rt=cookiesecreto", "SEGREDOLINK", "valorcookie777"];
+    const sujo = `falhou: eyJhbGciOi.eyJzdWIiOiIx.assinatura123 Authorization: Bearer tokenzinho99 rc_rt=cookiesecreto Set-Cookie: sid=valorcookie777; Path=/ GET /envio/SEGREDOLINK/dados`;
+    const limpo = (texto: string) => SEGREDOS.every((s) => !texto.includes(s));
+
+    it("redige segredos em erros, motivo e detalhes de alerta; detalhes que não são objeto viram {}", async () => {
+      await sql`update saude_rotas set ultimo_erro = ${sujo} where rota = 'lista'`;
+      await sql`update estado_coletor set motivo_modo = ${sujo}, contadores = ${sql.json({ requisicoes: 7, texto: "abc", grupo: { erros: 2, ok: true, nome: "x" }, lista: [1, 2], nada: null })} where id = 1`;
+      const [{ codigo_rastreio: c }] = await sql<{ codigo_rastreio: string }[]>`select codigo_rastreio from entregas where not ausente_no_portal limit 1`;
+      await sql`insert into fila_detalhes (codigo_rastreio, prioridade, motivo, estado, tentativas, ultimo_erro)
+        values (${c!}, 3, 'carga_inicial', 'esgotada', 6, ${sujo}) on conflict (codigo_rastreio) do update set estado = 'esgotada', ultimo_erro = ${sujo}`;
+      await sql`insert into alertas (chave, tipo, codigo_rastreio, detalhes) values
+        ('x:objeto', 'teste', ${c!}, ${sql.json({ erro: sujo, aninhado: { lista: [sujo] } })}),
+        ('x:array', 'teste', ${c!}, ${sql.json([1, 2])}),
+        ('x:texto', 'teste', ${c!}, ${sql.json(sujo)}),
+        ('x:nulo', 'teste', null, 'null'::jsonb)`;
+
+      const r = await app.inject({ method: "GET", url: "/api/sincronizacao" });
+      assert.equal(r.statusCode, 200);
+      assert.ok(limpo(r.body), "algum segredo vazou na sincronização");
+      assert.ok(r.body.includes("<REDIGIDO>"));
+      const corpo = r.json();
+      assert.deepEqual(corpo.contadores, { requisicoes: 7, "grupo.erros": 2 });
+      const porChave = Object.fromEntries(corpo.alertas.itens.map((a: Corpo) => [a.chave, a.detalhes]));
+      assert.deepEqual(porChave["x:array"], {});
+      assert.deepEqual(porChave["x:texto"], {});
+      assert.deepEqual(porChave["x:nulo"], {});
+      assert.ok(limpo(JSON.stringify(porChave["x:objeto"])));
+      const d = await app.inject({ method: "GET", url: `/api/entregas/${c}` });
+      assert.equal(d.statusCode, 200);
+      assert.ok(limpo(d.body));
+      assert.equal(d.json().alertas.filter((a: Corpo) => Object.keys(a.detalhes).length === 0).length, 2);
+
+      await sql`delete from alertas where chave like 'x:%'`;
+      await sql`delete from fila_detalhes where codigo_rastreio = ${c!} and estado = 'esgotada' and ultimo_erro = ${sujo}`;
+      await sql`update saude_rotas set ultimo_erro = null where rota = 'lista'`;
+      await sql`update estado_coletor set motivo_modo = null, contadores = '{"requisicoes": 5}' where id = 1`;
+    });
+  });
+
+  describe("banco indisponível", () => {
+    it("responde 503 em JSON, não 500", async () => {
+      const ruim = criarConexao("postgres://rotacerta:rotacerta@127.0.0.1:1/rotacerta", { connect_timeout: 2 });
+      const appRuim = await criarApp(ruim);
+      try {
+        for (const url of ["/api/entregas", "/api/status", "/api/sincronizacao", "/api/entregas/RC1"]) {
+          const r = await appRuim.inject({ method: "GET", url });
+          assert.equal(r.statusCode, 503, url);
+          assert.equal(r.json().erro, "banco_indisponivel");
+        }
+        const saude = await appRuim.inject({ method: "GET", url: "/api/saude" });
+        assert.equal(saude.statusCode, 503);
+        assert.deepEqual(saude.json(), { ok: false, banco: false });
+      } finally {
+        await appRuim.close();
+        await ruim.end({ timeout: 1 });
+      }
     });
   });
 
