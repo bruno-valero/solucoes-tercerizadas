@@ -1,24 +1,49 @@
-import { criarConexao } from "@rotacerta/banco";
+/**
+ * Ponto de entrada do coletor: `node apps/coletor/src/principal.ts`.
+ * Variáveis: ver `config.ts`. Encerramento gracioso em SIGTERM/SIGINT: o laço termina a
+ * requisição em andamento (para não perder um cookie recém-trocado), grava os contadores,
+ * libera o lock e fecha o banco.
+ */
+import { aguardarBanco, criarConexao } from "@rotacerta/banco";
+import { executarColetor } from "./coletor.ts";
+import { lerConfig } from "./config.ts";
+import { criarLog } from "./log.ts";
+import { dormir } from "./tempo.ts";
 
-const log = (mensagem: string) =>
-  console.log(`[coletor] ${new Date().toISOString()} ${mensagem}`);
+const log = criarLog();
+const config = lerConfig();
+log.proteger(config.senha, true);
+
+const controle = new AbortController();
+let encerrando = false;
+for (const sinal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sinal, () => {
+    if (encerrando) return;
+    encerrando = true;
+    log("coletor", `${sinal} recebido: encerrando com calma`);
+    controle.abort();
+    // Se algo travar, não segura o `docker stop` além do prazo dele (10 s).
+    setTimeout(() => {
+      log("coletor", "encerramento demorou demais: saindo");
+      process.exit(0);
+    }, 8_000).unref();
+  });
+}
+// Último recurso: registra e segue. O laço já trata os erros esperados; isto só pega bugs.
+process.on("unhandledRejection", (e) => log("coletor", `promessa rejeitada sem tratamento: ${(e as Error)?.stack ?? String(e)}`));
 
 const sql = criarConexao();
-await sql`select 1`;
-log("coletor iniciado (vazio)");
+await aguardarBanco(sql, { log: (m) => log("banco", m), tentativas: 60 });
 
-// Mantém o processo vivo; a lógica real do coletor entra nas próximas etapas.
-const vivo = setInterval(() => {}, 60_000);
-
-let encerrando = false;
-async function encerrar(sinal: string) {
-  if (encerrando) return;
-  encerrando = true;
-  log(`${sinal} recebido, encerrando`);
-  clearInterval(vivo);
-  await sql.end({ timeout: 5 });
-  log("encerrado");
-  process.exit(0);
+while (!controle.signal.aborted) {
+  try {
+    await executarColetor({ sql, config, log, sinal: controle.signal });
+  } catch (e) {
+    // Banco fora no meio da partida, por exemplo. Tenta de novo; nunca sai sozinho.
+    log("coletor", `falha na partida: ${(e as Error)?.message ?? String(e)}; nova tentativa em 5 s`);
+    await dormir(5_000, controle.signal);
+  }
 }
-process.on("SIGTERM", () => void encerrar("SIGTERM"));
-process.on("SIGINT", () => void encerrar("SIGINT"));
+await sql.end({ timeout: 5 });
+log("coletor", "encerrado");
+process.exit(0);
