@@ -46,18 +46,18 @@ describe("estado da conta e modo de espera", { skip: PULAR }, () => {
     it(`sem sessão e conta ${nome}: login recusado → espera; login raro; retoma quando a conta volta`, async () => {
       const amb = await criarAmbiente();
       amb.portal.controle.conta.definir(ajuste);
-      const c = rodarColetor(amb, { sessao: { adiamentoContaMs: 700 } });
+      const c = rodarColetor(amb, { sessao: { adiamentoContaMs: 1_500 } });
       try {
         await esperarModo(amb, "espera");
         assert.match((await modoAtual(amb)).motivo_modo ?? "", codigo);
         assert.equal(amb.requisicoes("login"), 1);
         const [s] = await amb.banco.sql<{ login_bloqueado_ate: Date | null }[]>`select login_bloqueado_ate from sessao_portal`;
         assert.ok(s!.login_bloqueado_ate, "o próximo login foi adiado (e o adiamento está no banco)");
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 500));
         assert.equal(amb.requisicoes("login"), 1, "nenhum login durante o adiamento");
 
         amb.portal.controle.conta.definir({ encerrado: false, ativada: true });
-        await esperarModo(amb, "operando", 5_000);
+        await esperarModo(amb, "operando", 15_000);
         assert.equal(amb.requisicoes("login"), 2);
       } finally {
         await c.parar();
@@ -76,8 +76,7 @@ describe("estado da conta e modo de espera", { skip: PULAR }, () => {
       await esperarModo(amb, "espera");
       // O token vence; a renovação responde 403 e o coletor segue em espera, sem tentar login.
       const renovacoes = amb.requisicoes("renovar");
-      await new Promise((r) => setTimeout(r, 2_000));
-      assert.ok(amb.requisicoes("renovar") > renovacoes, "tentou renovar (e levou 403) durante a espera");
+      await esperarAte(() => amb.requisicoes("renovar") >= renovacoes + 2, 15_000, "renovações (403) durante a espera");
       assert.equal((await modoAtual(amb)).modo, "espera");
       assert.equal(amb.requisicoes("login"), 1);
       const [s] = await amb.banco.sql<{ cookie_rt: string | null }[]>`select cookie_rt from sessao_portal`;

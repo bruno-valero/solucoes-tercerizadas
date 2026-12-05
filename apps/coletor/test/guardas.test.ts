@@ -5,13 +5,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { credencialVazia, lerConfig, normalizarUrl } from "../src/config.ts";
-import { CHAVE_LOCK_COLETOR } from "../src/guardas.ts";
-import { configDe, criarAmbiente, esperarAte, esperarModo, modoAtual, PULAR, rodarColetor } from "./apoio.ts";
+import { CHAVE_LOCK_COLETOR, tentarLock } from "../src/guardas.ts";
+import { configDe, criarAmbiente, fabricaLock, esperarAte, esperarModo, modoAtual, PULAR, rodarColetor } from "./apoio.ts";
 
 describe("configuração", () => {
-  it("credencial vazia: '', espaços, aspas vazias", () => {
-    for (const v of [undefined, "", "   ", "''", '""', " ' ' ", '"  "']) assert.equal(credencialVazia(v), true, JSON.stringify(v));
+  it("credencial vazia: '' ou só espaços (mesma normalização para checar e enviar)", () => {
+    // Só trim: o Compose e o `node --env-file` já tiram as aspas do .env; o valor enviado é o mesmo.
+    for (const v of [undefined, "", "   ", "\t\n"]) assert.equal(credencialVazia(v), true, JSON.stringify(v));
     for (const v of ["demo", " demo ", "'a'", "0"]) assert.equal(credencialVazia(v), false, v);
+    assert.equal(lerConfig({ RC_LOGIN: " demo ", RC_SENHA: " s3nha " }).senha, "s3nha");
   });
 
   it("URL normalizada; inválida vira null", () => {
@@ -34,7 +36,7 @@ describe("guardas de partida", { skip: PULAR }, () => {
       try {
         await esperarModo(amb, "parado");
         assert.match((await modoAtual(amb)).motivo_modo ?? "", /nenhuma requisição foi feita/);
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 600));
         assert.equal(amb.requisicoes(), 0);
       } finally {
         await c.parar();
@@ -51,7 +53,7 @@ describe("guardas de partida", { skip: PULAR }, () => {
       await esperarModo(amb, "parado");
       const { motivo_modo } = await modoAtual(amb);
       assert.match(motivo_modo ?? "", /outro portal ou conta .*URL gravada https:\/\/rotacerta\.exemplo/);
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 600));
       assert.equal(amb.requisicoes(), 0);
     } finally {
       await c.parar();
@@ -119,7 +121,7 @@ describe("guardas de partida", { skip: PULAR }, () => {
     const c = rodarColetor(amb);
     try {
       await esperarAte(() => amb.log.linhas.some((l) => /outro coletor já está ativo/.test(l)), 5_000, "aviso do lock");
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 600));
       assert.equal(amb.requisicoes(), 0, "nenhuma requisição enquanto outro coletor segura o lock");
       await outro`select pg_advisory_unlock(${CHAVE_LOCK_COLETOR})`;
       await esperarModo(amb, "operando");
@@ -142,6 +144,92 @@ describe("guardas de partida", { skip: PULAR }, () => {
       await b.parar();
     } finally {
       await a.parar();
+      await amb.fechar();
+    }
+  });
+
+  it("parado por configuração não segura o lock: um coletor correto roda ao mesmo tempo", async () => {
+    const amb = await criarAmbiente();
+    const errado = rodarColetor(amb, { config: configDe(amb.portal, { portalUrl: null }) });
+    try {
+      await esperarModo(amb, "parado");
+      const certo = rodarColetor(amb);
+      await esperarModo(amb, "operando");
+      await certo.parar();
+    } finally {
+      await errado.parar();
+      await amb.fechar();
+    }
+  });
+
+  it("parado por configuração com outro coletor ativo: não apaga o modo dele no banco", async () => {
+    const amb = await criarAmbiente();
+    const certo = rodarColetor(amb);
+    try {
+      await esperarModo(amb, "operando");
+      const errado = rodarColetor(amb, { config: configDe(amb.portal, { senha: "", credenciaisPreenchidas: false }) });
+      await esperarAte(() => amb.log.linhas.some((l) => /outro coletor está ativo; o modo dele no banco não foi alterado/.test(l)), 5_000, "aviso");
+      assert.equal((await modoAtual(amb)).modo, "operando");
+      await errado.parar();
+    } finally {
+      await certo.parar();
+      await amb.fechar();
+    }
+  });
+
+  for (const [nome, preparar, extra] of [
+    ["identidade de outro portal", (amb: Awaited<ReturnType<typeof criarAmbiente>>) => amb.banco.sql`update estado_coletor set portal_url = 'https://outro.exemplo'`, {}],
+    ["senha recusada", async () => {}, { senha: "errada" }],
+  ] as const) {
+    it(`parado (${nome}) solta o advisory lock`, async () => {
+      const amb = await criarAmbiente();
+      await preparar(amb);
+      const c = rodarColetor(amb, { config: configDe(amb.portal, extra) });
+      try {
+        await esperarModo(amb, "parado");
+        await esperarAte(() => amb.log.linhas.some((l) => /lock liberado/.test(l)), 5_000, "lock liberado");
+        const l = await tentarLock(fabricaLock(amb));
+        assert.ok(l, "o lock está livre");
+        await l.liberar();
+      } finally {
+        await c.parar();
+        await amb.fechar();
+      }
+    });
+  }
+
+  it("lock perdido (conexão derrubada): readquire e regrava o cookie que só estava na memória", async () => {
+    const amb = await criarAmbiente({ tokenTtlMs: 1_500 });
+    const c = rodarColetor(amb);
+    const sql = amb.banco.sql;
+    try {
+      await esperarModo(amb, "operando");
+      // O banco passa a recusar gravações na sessão: a próxima renovação troca o cookie só na memória.
+      await sql.unsafe(`
+        create function falha_sessao() returns trigger language plpgsql as $$ begin raise exception 'falha simulada'; end $$;
+        create trigger falha_sessao before update on sessao_portal for each row execute function falha_sessao();`);
+      const renovacoes = amb.requisicoes("renovar");
+      await esperarAte(() => amb.log.linhas.some((l) => /não consegui gravar o cookie novo/.test(l)), 10_000, "gravação falhou");
+      assert.ok(amb.requisicoes("renovar") > renovacoes);
+      // A conexão do lock cai (como numa queda do banco) e o banco volta a aceitar gravações.
+      await sql.unsafe(`drop trigger falha_sessao on sessao_portal`);
+      // pg_locks é do cluster inteiro: filtra o banco deste teste (outros arquivos rodam em paralelo).
+      await sql`select pg_terminate_backend(l.pid) from pg_locks l
+        where l.locktype = 'advisory' and l.objid = ${CHAVE_LOCK_COLETOR} and l.granted
+          and l.database = (select oid from pg_database where datname = current_database())`;
+      await esperarAte(() => amb.log.linhas.some((l) => /a sessão em memória era mais nova que a do banco e foi regravada/.test(l)), 10_000, "conciliação");
+      assert.ok(amb.log.linhas.some((l) => /lock readquirido/.test(l)));
+      await c.parar();
+
+      // O cookie regravado vale: um "reinício" renova com ele, sem login.
+      const logins = amb.requisicoes("login");
+      await sql`update sessao_portal set expira_em = now() - interval '1 minute'`;
+      const p = amb.montar();
+      await p.sessao.carregar();
+      await p.portal.estadoConta();
+      assert.equal(amb.requisicoes("login"), logins, "nenhum login: o cookie do banco era o vigente");
+    } finally {
+      await c.parar();
       await amb.fechar();
     }
   });

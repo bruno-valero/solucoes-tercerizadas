@@ -6,6 +6,7 @@
  * timeout, JSON inválido, envelope fora do contrato). Só as MUDANÇAS de estado vão para o log.
  */
 import type { Conexao } from "@rotacerta/banco";
+import { truncar } from "./erros.ts";
 import type { Log } from "./log.ts";
 
 export type RotaSaude = "login" | "renovar" | "conta" | "lista" | "detalhe" | "painel";
@@ -44,13 +45,16 @@ export class Telemetria {
     this.#log("saude", `${rota}: ${antes ?? "desconhecido"} → ${novo}${detalhe ? ` (${detalhe})` : ""}`);
   }
 
-  async #gravar(consulta: () => Promise<unknown>): Promise<void> {
+  /** `true` se gravou. Falha só registra (uma vez até o banco voltar). */
+  async #gravar(consulta: () => Promise<unknown>): Promise<boolean> {
     try {
       await consulta();
       this.#avisouBanco = false;
+      return true;
     } catch (e) {
-      if (!this.#avisouBanco) this.#log("banco", `não consegui registrar a saúde das rotas: ${(e as Error).message}`);
+      if (!this.#avisouBanco) this.#log("banco", `não consegui registrar saúde ou contadores: ${(e as Error).message}`);
       this.#avisouBanco = true;
+      return false;
     }
   }
 
@@ -67,7 +71,8 @@ export class Telemetria {
     );
   }
 
-  async limitada(rota: RotaSaude, detalhe: string): Promise<void> {
+  async limitada(rota: RotaSaude, texto: string): Promise<void> {
+    const detalhe = truncar(texto);
     this.#mudou(rota, "limitada", detalhe);
     await this.#gravar(
       () => this.#sql`
@@ -78,7 +83,8 @@ export class Telemetria {
     );
   }
 
-  async falha(rota: RotaSaude, detalhe: string): Promise<void> {
+  async falha(rota: RotaSaude, texto: string): Promise<void> {
+    const detalhe = truncar(texto);
     this.#mudou(rota, "falhando", detalhe);
     await this.#gravar(
       () => this.#sql`
@@ -93,7 +99,8 @@ export class Telemetria {
   /** Acumula em memória; grava em lote a cada `descargaMs` (menos escrita por requisição). */
   incrementar(chave: string, n = 1): void {
     this.#pendentes[chave] = (this.#pendentes[chave] ?? 0) + n;
-    this.#timer ??= setTimeout(() => void this.descarregar(), this.#descargaMs);
+    // unref: um contador pendente não segura o processo (o encerramento descarrega explicitamente).
+    this.#timer ??= setTimeout(() => void this.descarregar(), this.#descargaMs).unref();
   }
 
   /**
@@ -113,7 +120,7 @@ export class Telemetria {
     const delta = this.#pendentes;
     if (Object.keys(delta).length === 0) return;
     this.#pendentes = {};
-    await this.#gravar(
+    const gravou = await this.#gravar(
       () => this.#sql`
         update estado_coletor set contadores = contadores || (
           select coalesce(jsonb_object_agg(d.key, coalesce((estado_coletor.contadores ->> d.key)::bigint, 0) + d.value::bigint), '{}'::jsonb)
@@ -121,5 +128,10 @@ export class Telemetria {
         )
         where id = 1`,
     );
+    if (!gravou) {
+      // Devolve o delta: os contadores não se perdem em silêncio; vão na próxima descarga
+      // (o laço descarrega a cada ciclo). Sem novo timer aqui: com o banco fora, seria um laço.
+      for (const [k, n] of Object.entries(delta)) this.#pendentes[k] = (this.#pendentes[k] ?? 0) + n;
+    }
   }
 }

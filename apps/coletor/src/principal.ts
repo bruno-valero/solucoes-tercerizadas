@@ -7,6 +7,7 @@
 import { aguardarBanco, criarConexao } from "@rotacerta/banco";
 import { executarColetor } from "./coletor.ts";
 import { lerConfig } from "./config.ts";
+import { OPCOES_CONEXAO_LOCK } from "./guardas.ts";
 import { criarLog } from "./log.ts";
 import { dormir } from "./tempo.ts";
 
@@ -22,24 +23,45 @@ for (const sinal of ["SIGTERM", "SIGINT"] as const) {
     encerrando = true;
     log("coletor", `${sinal} recebido: encerrando com calma`);
     controle.abort();
-    // Se algo travar, não segura o `docker stop` além do prazo dele (10 s).
+    // A requisição em andamento termina (até TIMEOUT_AUTH_MS, 30 s, numa renovação). Teto de
+    // 35 s, abaixo do stop_grace_period do coletor no docker-compose.yml (40 s).
     setTimeout(() => {
       log("coletor", "encerramento demorou demais: saindo");
       process.exit(0);
-    }, 8_000).unref();
+    }, Math.max(config.timeoutMs, config.timeoutAuthMs) + 5_000).unref();
   });
 }
 // Último recurso: registra e segue. O laço já trata os erros esperados; isto só pega bugs.
 process.on("unhandledRejection", (e) => log("coletor", `promessa rejeitada sem tratamento: ${(e as Error)?.stack ?? String(e)}`));
+// Exceção fora de promessa: só a do driver numa conexão que o banco derrubou é tolerada (a conexão
+// já foi dada como fechada e o laço reconecta). Qualquer outra é bug: registra e sai (o Compose reinicia).
+process.on("uncaughtException", (e) => {
+  if (e instanceof TypeError && /postgres\/src\/connection\.js/.test(e.stack ?? "")) {
+    log("banco", `erro interno do driver numa conexão derrubada (ignorado): ${e.message}`);
+    return;
+  }
+  log("coletor", `exceção não tratada: ${e.stack ?? String(e)}`);
+  process.exit(1);
+});
 
 const sql = criarConexao();
-await aguardarBanco(sql, { log: (m) => log("banco", m), tentativas: 60 });
+let bancoPronto = false;
 
 while (!controle.signal.aborted) {
   try {
-    await executarColetor({ sql, config, log, sinal: controle.signal });
+    if (!bancoPronto) {
+      await aguardarBanco(sql, { log: (m) => log("banco", m), tentativas: 60 });
+      bancoPronto = true;
+    }
+    await executarColetor({
+      sql,
+      conexaoLock: () => criarConexao(undefined, OPCOES_CONEXAO_LOCK),
+      config,
+      log,
+      sinal: controle.signal,
+    });
   } catch (e) {
-    // Banco fora no meio da partida, por exemplo. Tenta de novo; nunca sai sozinho.
+    // Banco fora na partida, por exemplo. Tenta de novo; nunca sai sozinho.
     log("coletor", `falha na partida: ${(e as Error)?.message ?? String(e)}; nova tentativa em 5 s`);
     await dormir(5_000, controle.signal);
   }

@@ -61,6 +61,9 @@ services:
   coletor:
     <<: *app
     command: ["node", "apps/coletor/src/principal.ts"]
+    # Maior que o prazo de uma renovação (TIMEOUT_AUTH_MS, 30 s): o encerramento termina a
+    # requisição em andamento para não perder um cookie recém-trocado.
+    stop_grace_period: 40s
     environment:
       <<: *ambiente
       # Credenciais e destino só para o coletor.

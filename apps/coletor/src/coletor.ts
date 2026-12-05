@@ -1,16 +1,19 @@
 /**
  * Laço principal do coletor (entrega 6a): guardas → sessão → conta → laço que mantém a sessão
- * viva e acompanha o estado da conta. A fase A e o incremental entram na 6b, dentro de `ciclo`.
+ * viva e acompanha o estado da conta. A fase A e o incremental entram na 6b, dentro do ciclo.
  *
  * O processo NUNCA sai por causa do portal: falha transitória → backoff; conta fechada → espera;
- * credenciais recusadas ou identidade errada → parado (vivo, sem requisições, com o motivo).
- * Sair causaria um laço de reinícios (o Compose reinicia o coletor) e de logins.
+ * credenciais recusadas ou identidade errada → parado (vivo, sem requisições, com o motivo, e SEM
+ * segurar o advisory lock). Sair causaria um laço de reinícios (o Compose reinicia o coletor) e de logins.
+ *
+ * O lock é conferido no início de cada ciclo e antes de cada login e renovação; ao readquiri-lo,
+ * a sessão em memória é conciliada com a do banco (`Sessao.conciliarAposLock`).
  */
 import type { Conexao } from "@rotacerta/banco";
 import type { Config } from "./config.ts";
-import { ErroConta, ErroCredenciais, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
+import { ErroConta, ErroCredenciais, ErroEncerrando, ErroIdentidade, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
 import { EstadoColetor } from "./estado.ts";
-import { adquirirLock, conferirIdentidade, type LockColetor } from "./guardas.ts";
+import { adquirirLock, conferirIdentidade, tentarLock, type FabricaConexaoLock, type LockColetor } from "./guardas.ts";
 import { ClientePortal, type OpcoesCliente } from "./http.ts";
 import { Limitador, type OpcoesLimitador } from "./limitador.ts";
 import type { Log } from "./log.ts";
@@ -35,13 +38,15 @@ export interface Intervalos {
 
 export interface OpcoesColetor {
   sql: Conexao;
+  /** Cria a conexão dedicada do advisory lock (ver `guardas.ts`). */
+  conexaoLock: FabricaConexaoLock;
   config: Config;
   log: Log;
   sinal: AbortSignal;
   intervalos?: Partial<Intervalos>;
-  http?: Partial<Omit<OpcoesCliente, "baseUrl">>;
-  limitador?: OpcoesLimitador;
-  sessao?: Partial<Omit<OpcoesSessao, "login" | "senha">>;
+  http?: Partial<Omit<OpcoesCliente, "baseUrl" | "sinal">>;
+  limitador?: Omit<OpcoesLimitador, "sinal">;
+  sessao?: Partial<Omit<OpcoesSessao, "login" | "senha" | "antesDeAutenticar" | "aoAutenticar">>;
   telemetria?: OpcoesTelemetria;
 }
 
@@ -63,50 +68,107 @@ export function motivoConta(codigo: string): string {
   }
 }
 
+/** Erro de configuração detectável sem banco e sem portal, ou `null`. */
+function erroDeConfiguracao(config: Config): string | null {
+  if (!config.portalUrl) return "PORTAL_URL ausente ou inválida; nenhuma requisição foi feita";
+  if (!config.credenciaisPreenchidas) return "RC_LOGIN ou RC_SENHA vazios: preencha o .env e reinicie; nenhuma requisição foi feita";
+  return null;
+}
+
 export async function executarColetor(o: OpcoesColetor): Promise<void> {
-  const { sql, config, log, sinal } = o;
+  const { sql, config, log, sinal, conexaoLock } = o;
   const iv: Intervalos = { ...PADRAO, ...o.intervalos };
   log("coletor", `iniciando (portal ${config.portalUrl ?? "não configurado"})`);
+  const estado = new EstadoColetor(sql, log);
 
-  let lock: LockColetor | null = await adquirirLock(sql, log, { intervaloMs: iv.lockMs, sinal });
+  // --- 1. configuração, ANTES do lock --------------------------------------------------------
+  const motivoConfig = erroDeConfiguracao(config);
+  if (motivoConfig) {
+    // Grava o "parado" só se nenhum outro coletor estiver ativo, e solta o lock na hora:
+    // um coletor mal configurado não apaga o modo do correto nem o impede de rodar.
+    const l = await tentarLock(conexaoLock);
+    if (l) {
+      try {
+        await estado.definirModo("parado", motivoConfig);
+      } finally {
+        await l.liberar();
+      }
+    } else {
+      log("coletor", `parado: ${motivoConfig} (outro coletor está ativo; o modo dele no banco não foi alterado)`);
+    }
+    return ocioso(sinal);
+  }
+  const portalUrl = config.portalUrl as string;
+
+  // --- 2. lock ---------------------------------------------------------------------------------
+  let lock: LockColetor | null = await adquirirLock(conexaoLock, log, { intervaloMs: iv.lockMs, sinal });
   if (!lock) return;
   const telemetria = new Telemetria(sql, log, o.telemetria);
-  const estado = new EstadoColetor(sql, log);
+
+  /** Entra em `parado` e solta o lock; o processo fica ocioso até o encerramento. */
+  const parar = async (motivo: string) => {
+    await estado.definirModo("parado", motivo);
+    await lock?.liberar();
+    lock = null;
+    log("guarda", "lock liberado: um coletor bem configurado pode assumir");
+    await ocioso(sinal);
+  };
+
   try {
-    // --- guardas, antes de qualquer requisição -------------------------------------------
-    if (!config.portalUrl) {
-      await estado.definirModo("parado", "PORTAL_URL ausente ou inválida; nenhuma requisição foi feita");
-      return await ocioso(sinal);
-    }
-    if (!config.credenciaisPreenchidas) {
-      await estado.definirModo("parado", "RC_LOGIN ou RC_SENHA vazios: preencha o .env e reinicie; nenhuma requisição foi feita");
-      return await ocioso(sinal);
-    }
-    const id = await conferirIdentidade(sql, config.portalUrl, config.login, false);
-    if (!id.ok) {
-      await estado.definirModo("parado", id.motivo);
-      return await ocioso(sinal);
-    }
+    // --- 3. identidade (só confere; grava no primeiro login ou renovação) --------------------
+    const id = await conferirIdentidade(sql, portalUrl, config.login, false);
+    if (!id.ok) return await parar(id.motivo);
     await estado.definirModo("iniciando", null);
 
     // --- montagem --------------------------------------------------------------------------
-    const limitador = new Limitador(log, o.limitador);
-    const cliente = new ClientePortal({ baseUrl: config.portalUrl, timeoutMs: config.timeoutMs, ...o.http }, log, telemetria, limitador);
-    const sessao = new Sessao(sql, cliente, log, telemetria, {
+    const limitador = new Limitador(log, { ...o.limitador, sinal });
+    const cliente = new ClientePortal(
+      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, ...o.http, sinal },
+      log,
+      telemetria,
+      limitador,
+    );
+    let identidadeGravada = false;
+    let sessao!: Sessao;
+
+    /** Confere o lock; se perdido (conexão com o banco caiu), readquire e concilia a sessão. */
+    const garantirLock = async () => {
+      if (sinal.aborted) throw new ErroEncerrando();
+      if (lock && (await lock.verificar())) return;
+      log("guarda", "o lock do coletor se perdeu (a conexão com o banco caiu?): readquirindo antes de continuar");
+      await lock?.liberar();
+      lock = await adquirirLock(conexaoLock, log, { intervaloMs: iv.lockMs, sinal });
+      if (!lock) throw new ErroEncerrando();
+      log("guarda", "lock readquirido");
+      await sessao.conciliarAposLock();
+    };
+
+    /** Primeiro login ou renovação bem-sucedido: grava (ou confere de novo) a identidade, de forma atômica. */
+    const gravarIdentidade = async () => {
+      if (identidadeGravada) return;
+      const r = await conferirIdentidade(sql, portalUrl, config.login, true);
+      if (!r.ok) throw new ErroIdentidade(r.motivo);
+      if (r.primeira) log("guarda", `identidade do portal gravada na base (${portalUrl})`);
+      identidadeGravada = true;
+    };
+
+    sessao = new Sessao(sql, cliente, log, telemetria, {
       login: config.login,
       senha: config.senha,
       loginsPorHora: config.loginsPorHora,
+      timeoutAuthMs: config.timeoutAuthMs,
       ...o.sessao,
+      antesDeAutenticar: garantirLock,
+      aoAutenticar: gravarIdentidade,
     });
     const portal = new Portal(cliente, sessao, log, telemetria);
     await sessao.carregar();
 
-    let identidadeGravada = false;
     let proximaConta = 0;
     let falhasSeguidas = 0;
 
     const aplicarConta = async (c: EstadoConta) => {
-      await estado.gravarConta(c.bruto);
+      await estado.gravarConta(c.gravavel);
       if (c.encerrado) return estado.definirModo("espera", motivoConta("encerrado"));
       if (!c.liberado) return estado.definirModo("espera", motivoConta("nao_liberado"));
       if (estado.modo !== "operando") {
@@ -115,51 +177,8 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       }
     };
 
-    // --- laço --------------------------------------------------------------------------------
-    while (!sinal.aborted) {
-      if (!(await lock.verificar())) {
-        log("guarda", "o lock do coletor se perdeu (a conexão com o banco caiu?): readquirindo antes de continuar");
-        await lock.liberar();
-        lock = await adquirirLock(sql, log, { intervaloMs: iv.lockMs, sinal });
-        if (!lock) break;
-      }
-      if (estado.modo === "parado") {
-        await dormir(iv.esperaMs, sinal);
-        continue;
-      }
-
-      let pausa = estado.modo === "espera" ? iv.esperaMs : iv.cicloMs;
-      try {
-        if (estado.modo !== "operando" || Date.now() >= proximaConta) {
-          const conta = await portal.estadoConta();
-          proximaConta = Date.now() + iv.contaMs;
-          if (!identidadeGravada) {
-            // Primeiro acesso bem-sucedido: grava (ou confere de novo) a identidade, de forma atômica.
-            const r = await conferirIdentidade(sql, config.portalUrl, config.login, true);
-            if (!r.ok) {
-              await estado.definirModo("parado", r.motivo);
-              continue;
-            }
-            if (r.primeira) log("guarda", `identidade do portal gravada na base (${config.portalUrl})`);
-            identidadeGravada = true;
-          }
-          await aplicarConta(conta);
-        } else {
-          await sessao.garantir();
-        }
-        // Aqui entram, na 6b, a fase A e o incremental (só no modo operando).
-        falhasSeguidas = 0;
-      } catch (e) {
-        pausa = await tratarErro(e).catch((e2: unknown) => {
-          log("coletor", `erro ao tratar uma falha (banco fora?): ${(e2 as Error)?.message ?? String(e2)}`);
-          return iv.erroTetoMs;
-        });
-      }
-      await telemetria.descarregar();
-      await dormir(pausa, sinal);
-    }
-
     async function tratarErro(e: unknown): Promise<number> {
+      if (e instanceof ErroEncerrando || sinal.aborted) return 0;
       if (e instanceof ErroConta) {
         await estado.definirModo("espera", motivoConta(e.codigo));
         return iv.esperaMs;
@@ -168,10 +187,6 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
         // Nenhuma requisição até lá; o laço só volta a olhar dentro do intervalo de espera.
         await estado.definirModo("espera", `login adiado até ${hora(e.ate)} (${e.causa})`);
         return Math.max(1_000, Math.min(iv.esperaMs, e.ate.getTime() - Date.now()));
-      }
-      if (e instanceof ErroCredenciais) {
-        await estado.definirModo("parado", "o portal recusou login e senha (credenciais_invalidas): corrija RC_LOGIN/RC_SENHA e reinicie");
-        return iv.esperaMs;
       }
       falhasSeguidas++;
       const ms = backoff(falhasSeguidas, iv.erroBaseMs, iv.erroTetoMs);
@@ -183,6 +198,35 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       }
       return ms;
     }
+
+    // --- laço --------------------------------------------------------------------------------
+    while (!sinal.aborted) {
+      let pausa = estado.modo === "espera" ? iv.esperaMs : iv.cicloMs;
+      try {
+        await garantirLock();
+        if (estado.modo !== "operando" || Date.now() >= proximaConta) {
+          const conta = await portal.estadoConta();
+          proximaConta = Date.now() + iv.contaMs;
+          await gravarIdentidade(); // sessão reaproveitada sem login nem renovação
+          await aplicarConta(conta);
+        } else {
+          await sessao.garantir();
+        }
+        // Aqui entram, na 6b, a fase A e o incremental (só no modo operando).
+        falhasSeguidas = 0;
+      } catch (e) {
+        if (e instanceof ErroCredenciais) {
+          return await parar("o portal recusou login e senha (credenciais_invalidas): corrija RC_LOGIN/RC_SENHA e reinicie");
+        }
+        if (e instanceof ErroIdentidade) return await parar(e.message);
+        pausa = await tratarErro(e).catch((e2: unknown) => {
+          log("coletor", `erro ao tratar uma falha (banco fora?): ${(e2 as Error)?.message ?? String(e2)}`);
+          return iv.erroTetoMs;
+        });
+      }
+      await telemetria.descarregar();
+      await dormir(pausa, sinal);
+    }
   } finally {
     await telemetria.descarregar();
     await lock?.liberar();
@@ -190,7 +234,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
   }
 }
 
-/** Fica vivo sem fazer nada até o encerramento (modo parado na partida). */
+/** Fica vivo sem fazer nada até o encerramento (modo parado). */
 async function ocioso(sinal: AbortSignal): Promise<void> {
   while (!sinal.aborted) await dormir(60_000, sinal);
 }

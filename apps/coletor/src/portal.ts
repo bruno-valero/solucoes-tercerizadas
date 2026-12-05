@@ -21,8 +21,11 @@ export interface Esquema<T> {
 export interface EstadoConta {
   liberado: boolean;
   encerrado: boolean;
-  /** A resposta inteira menos `envio_link`, para `estado_coletor.conta_estado`. */
-  bruto: Record<string, unknown>;
+  /**
+   * Para `estado_coletor.conta_estado`: só a saída do Zod (campos conhecidos) sem `envio_link`.
+   * Fora do contrato: só `liberado`, `encerrado` e a marca `formato_inesperado`.
+   */
+  gravavel: Record<string, unknown>;
   /** `true` se a resposta não passou no schema completo (só `liberado`/`encerrado` foram aproveitados). */
   formatoInesperado: boolean;
 }
@@ -53,7 +56,7 @@ export class Portal {
       if (r.status === 401) {
         if (tentativa === 1) {
           this.#log("sessao", `401 ${codigo} em ${rota}: renovando a sessão e repetindo uma vez`);
-          this.#sessao.invalidarToken();
+          this.#sessao.invalidarToken(token);
           continue;
         }
         throw new ErroPortal(rota, "sessao", `${rota}: 401 ${codigo} mesmo depois de renovar`, 401);
@@ -84,14 +87,18 @@ export class Portal {
       await this.#telemetria.falha("conta", "envelope fora do contrato");
       throw new ErroPortal("conta", "envelope", "conta/estado: resposta não é um objeto");
     }
-    const { envio_link: _segredo, ...bruto } = corpo as Record<string, unknown>;
-    const completo = ContaEstado.safeParse(corpo).success;
-    const { liberado, encerrado } = bruto;
+    const p = ContaEstado.safeParse(corpo);
+    if (p.success) {
+      // Só campos conhecidos; envio_link é segredo e nunca vai para o banco.
+      const { envio_link: _segredo, ...conhecidos } = p.data;
+      return { liberado: p.data.liberado, encerrado: p.data.encerrado, gravavel: conhecidos, formatoInesperado: false };
+    }
+    const { liberado, encerrado } = corpo as Record<string, unknown>;
     if (typeof liberado !== "boolean" || typeof encerrado !== "boolean") {
       await this.#telemetria.falha("conta", "envelope fora do contrato (liberado/encerrado)");
       throw new ErroPortal("conta", "envelope", "conta/estado: sem liberado/encerrado booleanos");
     }
-    if (!completo) this.#log("conta", "aviso: /conta/estado fora do contrato completo; usando só liberado e encerrado");
-    return { liberado, encerrado, bruto, formatoInesperado: !completo };
+    this.#log("conta", "aviso: /conta/estado fora do contrato completo; usando só liberado e encerrado");
+    return { liberado, encerrado, gravavel: { liberado, encerrado, formato_inesperado: true }, formatoInesperado: true };
   }
 }
