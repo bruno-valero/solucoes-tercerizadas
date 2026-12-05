@@ -1,0 +1,12 @@
+# Ambiente isolado (scripts/isolado.sh): sobreposto a docker-compose.yml e
+# docker-compose.falso.yml. Usa uma IMAGEM PRÓPRIA, para nunca trocar a imagem
+# `rotacerta-app` que o projeto real (make local) usa ao reiniciar.
+services:
+  migrar:
+    image: ${IMAGEM_ISOLADA:?defina IMAGEM_ISOLADA (use scripts/isolado.sh)}
+  api:
+    image: ${IMAGEM_ISOLADA:?defina IMAGEM_ISOLADA (use scripts/isolado.sh)}
+  coletor:
+    image: ${IMAGEM_ISOLADA:?defina IMAGEM_ISOLADA (use scripts/isolado.sh)}
+  portal-falso:
+    image: ${IMAGEM_ISOLADA:?defina IMAGEM_ISOLADA (use scripts/isolado.sh)}
