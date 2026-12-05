@@ -335,3 +335,26 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
 - **Cuidado da IA antes de testar o coletor no Docker:** os projetos real e falso usam a mesma imagem. Reconstruí-la para a contingência faria o coletor do projeto real (que reinicia sozinho) rodar o código novo com as credenciais reais. Por isso o projeto real foi parado antes.
 
   **No falso:** o coletor fez login, tratou o 429 com espera, perdeu a sessão e fez um novo login, entrou no modo de espera e retomou sozinho cerca de 75 s depois de a conta ser liberada.
+
+## 20. Revisão da entrega 6a, interrupção pelo limite da API e o reinício do Postgres
+
+- **Entrega 6a** (Opus, esforço alto, cerca de 29 min): guardas de partida, cliente HTTP com limitador, sessão persistida e modo de espera, com 42 testes novos. Antes de testar no Docker, a IA parou o projeto real (ver entrada 19). No falso, o coletor fez login, tratou o 429, refez a sessão derrubada e entrou e saiu do modo de espera.
+- **Revisão (Haiku × Sonnet × Opus, esforço alto):** veredito unânime de seguir após ajustes, sem bloqueador.
+  - **Elogio dos três:** o tratamento do cookie, que o portal troca a cada renovação (gravado assim que os cabeçalhos chegam, relido a cada tentativa, uma renovação por vez).
+  - **Achados em comum, todos na sessão e todos com o risco de gastar logins à toa diante da equipe:**
+    - falha de rede ou 5xx no login consumia o orçamento: 5 logins em cerca de 1 min, e cerca de 1 h de espera;
+    - a renovação apagava um cookie válido com qualquer erro diferente de 200 e 403;
+    - o login era decidido pelo status HTTP, cujo valor no portal real é hipótese, em vez de pelo código do erro;
+    - o orçamento não sobrevivia a um reinício.
+  - **Achados únicos:**
+    - **Haiku:** um coletor no modo `parado` segurava a trava e bloqueava o coletor correto para sempre.
+    - **Sonnet:** o modo gravado no banco ficava velho na partida.
+    - **Opus:** a pausa do 429 só era aplicada depois de liberar a fila.
+  - **Conclusão:** 21 correções. A principal é um **espaçamento mínimo entre logins** (60 s, dobrando a cada falha) gravado no banco, que resolve dois achados de uma vez sem mudar o schema.
+- **Decisão do candidato: sem segunda rodada separada para a 6a.** A revisão da 6b olha o coletor inteiro e confere também estas correções.
+- **Interrupção pelo limite de uso da API:** no meio das correções, a conta atingiu o limite de 5 horas e o agente parou com 11 arquivos alterados e sem commit. Nada se perdeu: o trabalho ficou na cópia de trabalho isolada e o agente manteve o contexto. Quando o limite renovou, a IA o retomou com uma mensagem dizendo onde ele tinha parado. **Lição:** a partir da 6b, o agente faz commits intermediários a cada parte que passa nos testes.
+- **Achado do agente, fora da lista da revisão:** ao refazer o teste de "trava perdida", ele descobriu que, com o driver do Postgres usado, a queda da conexão que guarda a trava faz a consulta seguinte lançar um erro que encerra o processo. **Um simples reinício do Postgres derrubaria o coletor.**
+  - **Correção:** a trava foi para uma conexão própria, que se reconecta sozinha, e um tratamento estreito ignora só esse erro do driver, registrando-o no log. Qualquer outra exceção derruba o processo, para o Docker reiniciá-lo.
+  - **Verificado pela IA no Docker:** o Postgres foi reiniciado com o coletor rodando. O coletor registrou "o lock se perdeu", readquiriu a trava e continuou sem cair e sem novo login. Também foram verificados o prazo de encerramento de 40 s e o `docker stop` limpo.
+  - **Para a revisão da 6b:** o tratamento que ignora um erro específico é defensável, mas delicado.
+- **Estado:** 285 testes passam. A entrega 6b, com os testes de cenário da etapa 7, começou com o mesmo agente.
