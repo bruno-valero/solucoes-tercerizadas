@@ -74,15 +74,16 @@ Exigem algo novo no portal falso: **ocorrência inserida no meio** do histórico
 ## O que muda no código
 
 - **Coletor:** `sincronizador.ts` (estado e passos da varredura; leitura de página extraída da fase A), `repositorio.ts` (candidatas por `visto_em`, marcação e limpeza da ausência, inclusive no detalhe e na regressão), `portal.ts` (método do painel; exigir `nao_encontrado` no 404 de ausência), `config.ts` (`RECONCILIACAO_INTERVALO_S`; a releitura das não finais é constante, ligada).
-- **Banco:** migração `0003` pequena, para o estado próprio da varredura (total do início, passadas, etapa) e, se aprovado, o pedido de "reconciliar agora".
+- **Banco:** migração `0003` pequena, para o estado próprio da varredura (total do início, passadas, etapa) e o pedido de "reconciliar agora".
 - **Portal falso:** ação de ocorrência no meio do histórico.
 - **Ajustar** os testes que hoje afirmam que a removida continua no banco (`cenarios.test.ts`).
 
-## Decisões para o candidato
+## Decisões do candidato (05/12)
 
-1. **Intervalo:** 15 min por padrão (contra o real) e 30 min em repouso. Na demo, 15 min pode ser demais para mostrar uma mudança silenciosa: ver a decisão 4.
-2. **Reler as não finais a cada varredura:** ligado (recomendação unânime). ~33 requisições; é a única detecção de ocorrência retroativa no meio de um histórico em movimento.
-3. **Ocorrência retroativa no meio do histórico de uma entrega final:** limitação documentada (recomendação unânime). Nenhum caso em 2.015 históricos; um rodízio levaria ~10 h para cobrir as finais. A abertura da entrega na interface já busca o histórico atualizado.
-4. **Botão "reconciliar agora"** na página Sincronização (sugestão de dois revisores): a API grava um pedido, como no pedido de histórico, e o coletor começa uma varredura no próximo passo. Na demo, mostra a mudança silenciosa sem esperar 15 min. Toca o front-end (frente do Codex) e a migração `0003`.
+O candidato aprovou as recomendações:
+1. **Intervalo:** 15 min por padrão contra o real; 30 min em repouso (`MODO_COLETOR=repouso` dobra).
+2. **Reler as não finais a cada varredura:** ligado (~33 requisições; única detecção de ocorrência retroativa no meio de um histórico em movimento).
+3. **Ocorrência retroativa no meio do histórico de uma entrega final:** limitação documentada no README. Nenhum caso em 2.015 históricos; abrir a entrega na interface já busca o histórico atualizado.
+4. **Botão "reconciliar agora"** na página Sincronização: incluído. A API grava um pedido (como o pedido de histórico) e o coletor começa uma varredura no próximo passo, respeitando a prioridade mais baixa. Feito **depois do commit do trabalho do Codex no front-end**, seguindo a arquitetura em camadas da interface.
 
 Cortes já aplicados: sem `varredura_teve_erro` como cancelamento; sem a comparação total × soma do painel; só uma variável de ambiente.
