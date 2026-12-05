@@ -20,7 +20,7 @@ describe("Retry-After no 429", () => {
     return c.get(`${LISTA}?por_pagina=1`, token);
   };
 
-  it("ausente por padrão, como observado no real (limite de /v2, limite de login e 429 forçado)", async () => {
+  it("ausente por padrão (hipótese: o real nunca deu 429; vale para o limite de /v2, o de login e o 429 forçado)", async () => {
     const c = await subir({ ...PROTOCOLO_MANUAL, totalGeradas: 20, limiteRequisicoes: { max: 2, janelaMs: 2000 }, limiteLogin: { max: 1, janelaMs: 60_000 } });
     const { token } = await c.entrar();
     const r = await estourar(c, token);
@@ -267,5 +267,24 @@ describe("robustez da borda HTTP", async () => {
     const r = await c.get("/api/_/v2/entregas/RC%20X", token);
     assert.equal(r.status, 404);
     assert.equal(r.corpo.erro, "nao_encontrado");
+  });
+});
+
+describe("log não vaza o link de envio", () => {
+  it("/envio/<link> aparece como /envio/<REDIGIDO>, no sucesso e no 404", async () => {
+    const linhas: string[] = [];
+    const c = await subir({ totalGeradas: 10, log: (l) => linhas.push(l) });
+    const { token } = await c.entrar();
+    const link = ((await c.get("/api/_/conta/estado", token)).corpo as { envio_link: string }).envio_link;
+    assert.equal((await c.pedir("GET", `/api/_/envio/${link}`)).status, 200);
+    assert.equal((await c.pedir("POST", `/api/_/envio/${link}?x=1`, { corpo: {} })).status, 200);
+    assert.equal((await c.pedir("GET", "/api/_/envio/outro-link")).status, 404);
+    await new Promise((r) => setTimeout(r, 50)); // o log sai no `close` da resposta
+    const log = linhas.join("\n");
+    assert.match(log, /GET \/api\/_\/envio\/<REDIGIDO> -> 200/);
+    assert.match(log, /POST \/api\/_\/envio\/<REDIGIDO>\?x=1 -> 200/);
+    assert.match(log, /GET \/api\/_\/envio\/<REDIGIDO> -> 404/);
+    assert.ok(!log.includes(link), "o link de envio não pode estar no log");
+    assert.ok(!log.includes("outro-link"));
   });
 });

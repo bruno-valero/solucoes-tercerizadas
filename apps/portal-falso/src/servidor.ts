@@ -98,6 +98,11 @@ function resolverRota(sub: string): Rota | null {
   return null;
 }
 
+/** O link de envio é segredo: o caminho `/envio/<link>` nunca vai para o log. */
+function redigirUrl(url: string | undefined): string {
+  return (url ?? "").replace(/(\/envio\/)[^/?#]*/g, "$1<REDIGIDO>");
+}
+
 const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function lerCorpo(req: IncomingMessage): Promise<string> {
@@ -189,7 +194,11 @@ function campoExtraDe(ctx: Contexto, rota: ChaveRota): CampoExtra {
   };
 }
 
-/** `Retry-After` do 429, só com a opção `retryAfter` (o real não manda). Em segundos, no mínimo 1. */
+/**
+ * `Retry-After` do 429, só com a opção `retryAfter`. HIPÓTESE: nunca recebemos um 429 do portal real
+ * (os cabeçalhos `X-RateLimit-*` sim, nas respostas 200); o formato do 429 e o `Retry-After` são suposição.
+ * Em segundos, no mínimo 1.
+ */
 function retryAfterDe(ctx: Contexto, segundos: number): Record<string, string> {
   return ctx.retryAfter ? { "Retry-After": String(Math.max(1, Math.ceil(segundos))) } : {};
 }
@@ -364,6 +373,7 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
     cabecalhos["X-RateLimit-Reset"] = String(l.resetSegundos);
     resetV2 = l.resetSegundos;
     if (!l.permitido) {
+      // HIPÓTESE: o corpo do 429 (código e mensagem) vem do texto do front-end (`bundle/`), não de uma resposta real.
       Object.assign(cabecalhos, retryAfterDe(ctx, l.resetSegundos));
       return enviar(res, erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos));
     }
@@ -508,7 +518,7 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
 
   const servidor = createServer((req, res) => {
     const inicio = Date.now();
-    res.on("close", () => cfg.log?.(`${req.method} ${req.url} -> ${res.statusCode} (${Date.now() - inicio} ms)`));
+    res.on("close", () => cfg.log?.(`${req.method} ${redigirUrl(req.url)} -> ${res.statusCode} (${Date.now() - inicio} ms)`));
     // O tempo dos dados avança até agora e o `Date` de TODA resposta (API, controle e front-end) vem
     // dele, não do relógio do Node: assim o cabeçalho é coerente com `criado_em`/`atualizado_em`.
     ctx.sincronizar();
@@ -533,7 +543,7 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
       tarefa = servirEstatico(req, res, cfg.diretorioBundle, caminho);
     }
     tarefa.catch((e: unknown) => {
-      cfg.log?.(`ERRO ${req.method} ${req.url}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      cfg.log?.(`ERRO ${req.method} ${redigirUrl(req.url)}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) enviar(res, erro(500, "erro_interno", "Erro interno do servidor."));
       else res.destroy();
     });

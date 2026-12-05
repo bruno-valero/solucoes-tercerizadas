@@ -88,6 +88,19 @@ interface Pendente {
 /** Ordem da última consulta e a base do embaralhamento dos empates. */
 const SALTO_SEMENTE_EMPATES = 104_729;
 
+/** Campos públicos que `mudancaSilenciosa` pode alterar: os que o portal plausivelmente corrige (hipótese). */
+export const CAMPOS_CORRIGIVEIS: readonly string[] = [
+  "valor_frete",
+  "valor_mercadoria",
+  "peso_kg",
+  "volumes",
+  "previsao_entrega",
+  "nota_fiscal",
+  "pedido_cliente",
+  "destinatario",
+  "origem",
+];
+
 /** Chaves de `por_status` no painel real (`amostras-api/painel_resumo.json`), na ordem em que ele as devolve. */
 const STATUS_DO_PAINEL = [
   "em_transferencia",
@@ -453,11 +466,19 @@ export class Simulacao {
   /**
    * Muda um campo sem nova ocorrência e sem tocar `atualizado_em`: o incremental não enxerga.
    * `campo` aceita caminho com ponto (`destinatario.nome`). Sem `valor`, deriva um valor diferente.
+   *
+   * Só vale para campos públicos que o portal plausivelmente corrige (`CAMPOS_CORRIGIVEIS`).
+   * Nunca `criado_em` (o princípio de paginação depende de ele ser imutável), `codigo_rastreio`
+   * (a chave), `atualizado_em`, `status`, `entregue_em` nem o histórico: o status e as datas só
+   * mudam por ocorrências.
    */
   mudancaSilenciosa(p: { codigo?: string; campo?: string; valor?: unknown } = {}): Mutacao {
     const campo = p.campo ?? "previsao_entrega";
-    if (["codigo_rastreio", "ocorrencias", "plano", "proximaEm"].includes(campo.split(".")[0] as string)) {
-      throw new ErroControle(400, `O campo ${campo} não pode ser alterado desta forma.`);
+    if (!CAMPOS_CORRIGIVEIS.includes(campo.split(".")[0] as string)) {
+      throw new ErroControle(
+        400,
+        `O campo ${campo} não pode ser alterado desta forma (permitidos: ${CAMPOS_CORRIGIVEIS.join(", ")}).`,
+      );
     }
     const r = this.#escolher(p.codigo, false);
     const caminho = campo.split(".");

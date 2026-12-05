@@ -290,11 +290,23 @@ describe("mudanças nos dados", () => {
     assert.equal((ctl.entrega(alvo.codigo_rastreio) as any).valor_frete, antes.valor_frete);
   });
 
+  it("mudanca_silenciosa só mexe em campos públicos corrigíveis: nunca criado_em, codigo_rastreio, atualizado_em, status", () => {
+    const alvo = (ctl.entregas() as any[])[0];
+    for (const campo of ["criado_em", "codigo_rastreio", "atualizado_em", "status", "entregue_em", "ocorrencias", "plano", "seq"]) {
+      assert.throws(() => ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo, valor: "x" }), /não pode ser alterado/, campo);
+    }
+    assert.equal((ctl.entrega(alvo.codigo_rastreio) as any).criado_em, alvo.criado_em);
+    for (const campo of ["valor_frete", "previsao_entrega", "destinatario.cidade", "origem.uf", "volumes"]) {
+      assert.doesNotThrow(() => ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo }), campo);
+    }
+    ctl.dados.desfazerTodas();
+  });
+
   it("mudanca_silenciosa aceita caminho aninhado, valor explícito e recusa campo inexistente", () => {
     const alvo = (ctl.entregas() as any[])[0];
     ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo: "destinatario.nome", valor: "Outro Nome" });
     assert.equal((ctl.entrega(alvo.codigo_rastreio) as any).destinatario.nome, "Outro Nome");
-    assert.throws(() => ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo: "nao_existe" }), /inexistente/);
+    assert.throws(() => ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo: "destinatario.nao_existe" }), /inexistente/);
     ctl.dados.desfazerTodas();
   });
 });

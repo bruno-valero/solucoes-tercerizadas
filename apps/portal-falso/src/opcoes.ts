@@ -80,7 +80,7 @@ export interface OpcoesPortalFalso {
   atrasoVisibilidadeMs?: number;
   /** Efeito do estado da conta sobre `/v2` e `/auth/renovar`. Padrão: nenhum. */
   efeitoConta?: Partial<EfeitoConta>;
-  /** `true` = o 429 traz `Retry-After` (segundos). Padrão `false`: o real não manda (observado). */
+  /** `true` = o 429 traz `Retry-After` (segundos). Padrão `false`. HIPÓTESE: nunca recebemos um 429 do portal real, então não se sabe se ele manda `Retry-After`. */
   retryAfter?: boolean;
   /**
    * `true` = `atualizado_desde` aceita só os 4 formatos validados (com fuso, sem fuso, UTC com `Z`,
