@@ -40,11 +40,13 @@ Os detalhes, incluindo os erros e as correções pelo caminho, estão no [diári
 
 ```
 desafio.md               enunciado do desafio
-docs/                    plano, diário e (em breve) modelo formal
+docs/                    plano, diário e modelo formal
 bundle/                  cópia do front-end do portal (servível localmente)
 amostras-api/            respostas reais da API, com segredos redigidos
-packages/contratos/      schemas Zod da API do portal
-apps/                    (em construção) coletor, API, interface e portal falso
+packages/contratos/      schemas Zod da API do portal e hash da reconciliação
+packages/banco/          schema SQL (migrações) e migrador
+apps/portal-falso/       simulador do portal com falhas injetáveis (contingência e testes)
+apps/                    (em construção) coletor, API e interface
 ```
 
 ## Comandos disponíveis hoje
@@ -60,4 +62,13 @@ pnpm verificar-amostras     # valida cada resposta real contra os schemas Zod
 cd bundle && python3 -m http.server 8080   # abrir http://localhost:8080
 ```
 
-As instruções para subir a aplicação completa do zero, com Docker Compose, entram aqui quando a etapa correspondente for concluída.
+Com Docker (o coletor ainda não sincroniza; o esqueleto sobe banco, migração, API e coletor):
+
+```bash
+make ajuda        # lista os alvos
+make local        # exige RC_LOGIN e RC_SENHA no .env (senha com caracteres especiais: aspas simples)
+make falso        # contingência: tudo do zero contra o portal falso, em projeto e base separados
+make testar       # typecheck, amostras e testes
+```
+
+As instruções completas para subir a aplicação do zero entram aqui quando o coletor estiver pronto.

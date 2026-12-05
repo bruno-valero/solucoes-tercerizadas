@@ -1,0 +1,4 @@
+# O migrador guarda o checksum de cada .sql: um checkout que trocasse LF por CRLF
+# (Windows com core.autocrlf) faria uma migração aplicada parecer editada.
+*.sql text eol=lf
+*.sh  text eol=lf

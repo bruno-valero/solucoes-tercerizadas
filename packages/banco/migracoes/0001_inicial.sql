@@ -1,11 +1,15 @@
 -- 0001: schema inicial. Contrato entre o coletor (escreve) e a API (lê).
 -- Decisões de origem: docs/plano.md ("Sincronização", "Dados e validação") e docs/modelo.md.
--- Revisado no ponto de controle 1 (Haiku × Sonnet × Opus).
+-- Revisado nas duas rodadas do ponto de controle 1 (Haiku × Sonnet × Opus).
+--
+-- CHECKs só valem para o que o NOSSO código escreve (contadores, offsets, coerência entre
+-- colunas). Dados do portal nunca têm CHECK: um valor inesperado (ex.: frete negativo) é
+-- gravado e marcado formato_inesperado pela validação Zod, em vez de a linha ser perdida.
 
 -- ---------------------------------------------------------------------------
 -- Entregas: uma linha por código de rastreio (I1), no estado mais recente do portal.
--- Só codigo_rastreio e atualizado_em são obrigatórios: um item que não passa no schema
--- completo ainda é gravado (bruto + campos válidos) e marcado formato_inesperado.
+-- Só codigo_rastreio é obrigatório: um item que não passa no schema completo ainda é
+-- gravado (bruto + campos válidos) e marcado formato_inesperado, com os campos em campos_invalidos.
 -- ---------------------------------------------------------------------------
 CREATE TABLE entregas (
   codigo_rastreio      text PRIMARY KEY,
@@ -26,14 +30,21 @@ CREATE TABLE entregas (
   previsao_entrega     date,             -- lido como texto pela conexão (sem deslocamento de fuso)
   entregue_em          timestamptz,
   criado_em            timestamptz,      -- "quando a entrega foi registrada" (portal)
-  atualizado_em        timestamptz NOT NULL, -- "quando foi atualizada" (portal)
+  atualizado_em        timestamptz,      -- "quando foi atualizada" (portal); nulo só com formato_inesperado
   ultima_ocorrencia    jsonb,            -- {tipo, descricao, local, ocorrido_em}, como a lista informa
 
-  -- Verdade bruta na FORMA DA LISTA (sem "ocorrencias"), com campos desconhecidos preservados.
-  -- Vem da lista ou do detalhe sem o histórico; assim o hash é comparável com a lista
-  -- na reconciliação (o histórico fica na tabela ocorrencias).
+  -- Verdade bruta, com campos desconhecidos preservados. Regra de origem: o bruto vem
+  -- SEMPRE da lista (incremental, fase A, varredura). O detalhe só substitui o histórico
+  -- (tabela ocorrencias) e as colunas historico_*; nunca reescreve o bruto. Assim o bruto e
+  -- o hash não mudam só porque a última leitura veio de outra rota.
+  -- Exceção: entrega vista primeiro pelo detalhe (sob demanda) ganha um bruto provisório
+  -- (o detalhe sem "ocorrencias"), substituído na próxima vez que a lista a devolver.
   bruto                jsonb NOT NULL,
-  hash_lista           text NOT NULL,    -- hash do bruto normalizado
+  -- Impressão digital para a reconciliação: sha256 dos campos do CONTRATO (EntregaResumo),
+  -- com chaves ordenadas (hashEntregaLista em @rotacerta/contratos). Campos desconhecidos
+  -- ficam só no bruto: um campo novo no portal não muda o hash de todas as entregas
+  -- (o que dispararia milhares de detalhes de uma vez).
+  hash_lista           text NOT NULL,
 
   -- Avistamento (reconciliação e atraso de visibilidade)
   visto_em             timestamptz NOT NULL DEFAULT now(), -- última vez que o portal a devolveu
@@ -49,14 +60,19 @@ CREATE TABLE entregas (
   formato_inesperado   boolean NOT NULL DEFAULT false,
   campos_invalidos     text[] NOT NULL DEFAULT '{}',
   ausente_no_portal    boolean NOT NULL DEFAULT false, -- só após varredura completa sem erro + 404
-  ausente_desde        timestamptz
+  ausente_desde        timestamptz,
+
+  CONSTRAINT entregas_ausencia_coerente CHECK (ausente_no_portal = (ausente_desde IS NOT NULL)),
+  CONSTRAINT entregas_formato_coerente  CHECK (formato_inesperado OR (atualizado_em IS NOT NULL AND campos_invalidos = '{}'))
 );
 
 -- Ordenações da interface com desempate estável; NULLs (formato inesperado) no fim.
 CREATE INDEX entregas_criado_em_idx     ON entregas (criado_em DESC NULLS LAST, codigo_rastreio);
-CREATE INDEX entregas_atualizado_em_idx ON entregas (atualizado_em DESC, codigo_rastreio);
+CREATE INDEX entregas_atualizado_em_idx ON entregas (atualizado_em DESC NULLS LAST, codigo_rastreio);
 CREATE INDEX entregas_status_idx        ON entregas (status, criado_em DESC NULLS LAST, codigo_rastreio);
-CREATE INDEX entregas_historico_pendente_idx ON entregas (atualizado_em DESC) WHERE historico_pendente;
+CREATE INDEX entregas_historico_pendente_idx ON entregas (atualizado_em DESC NULLS LAST) WHERE historico_pendente;
+-- Quase tempo real: a interface pergunta "o que foi gravado desde X".
+CREATE INDEX entregas_sincronizado_em_idx ON entregas (sincronizado_em DESC);
 -- Busca (código, nota fiscal, pedido, destinatário) por ILIKE: sem índice de propósito.
 -- Com ~3 mil linhas a varredura é instantânea; pg_trgm seria complexidade sem ganho.
 
@@ -87,6 +103,8 @@ CREATE TABLE ocorrencias (
 -- "ordem" desempata dentro da prioridade (ex.: -epoch(criado_em) = mais recentes primeiro).
 -- Ao concluir, o coletor apaga só se a versão não mudou (um pedido novo que chegou durante
 -- a busca não se perde). Tentativas esgotadas ficam visíveis como estado 'esgotada'.
+-- Reabertura: um pedido novo para um item 'esgotada' (a entrega mudou de novo, ou a interface
+-- pediu) volta-o a 'pendente' com tentativas = 0, proxima_tentativa_em = now() e versao + 1.
 -- ---------------------------------------------------------------------------
 CREATE TABLE fila_detalhes (
   codigo_rastreio      text PRIMARY KEY,
@@ -94,9 +112,9 @@ CREATE TABLE fila_detalhes (
   ordem                double precision NOT NULL DEFAULT 0,
   motivo               text NOT NULL,
   estado               text NOT NULL DEFAULT 'pendente' CHECK (estado IN ('pendente', 'esgotada')),
-  versao               bigint NOT NULL DEFAULT 1,
+  versao               bigint NOT NULL DEFAULT 1 CHECK (versao >= 1),
   solicitado_em        timestamptz NOT NULL DEFAULT now(),
-  tentativas           integer NOT NULL DEFAULT 0,
+  tentativas           integer NOT NULL DEFAULT 0 CHECK (tentativas >= 0),
   proxima_tentativa_em timestamptz NOT NULL DEFAULT now(),
   ultimo_erro          text
 );
@@ -117,7 +135,7 @@ CREATE TABLE sessao_portal (
   access_token         text,
   expira_em            timestamptz,
   login_bloqueado_ate  timestamptz,
-  logins_total         integer NOT NULL DEFAULT 0,
+  logins_total         integer NOT NULL DEFAULT 0 CHECK (logins_total >= 0),
   ultimo_login_em      timestamptz,
   atualizado_em        timestamptz NOT NULL DEFAULT now()
 );
@@ -142,8 +160,8 @@ CREATE TABLE estado_coletor (
 
   -- Fase A (carga inicial por -criado_em). Offset, não página: o portal recorta por_pagina.
   fase_a_concluida         boolean NOT NULL DEFAULT false,
-  fase_a_offset            integer NOT NULL DEFAULT 0,
-  fase_a_total_inicial     integer,
+  fase_a_offset            integer NOT NULL DEFAULT 0 CHECK (fase_a_offset >= 0),
+  fase_a_total_inicial     integer CHECK (fase_a_total_inicial >= 0),
   fase_a_iniciada_em       timestamptz,         -- relógio do portal (cabeçalho Date)
   fase_a_complementar      boolean NOT NULL DEFAULT false, -- passada extra após autoverificação
 
@@ -151,15 +169,19 @@ CREATE TABLE estado_coletor (
   marca_incremental        timestamptz,         -- maior atualizado_em visto, limitado ao relógio do portal
   ultimo_ciclo_em          timestamptz,
 
-  -- Varredura de reconciliação (lista completa por -criado_em)
-  varredura_id             bigint NOT NULL DEFAULT 0,
-  varredura_offset         integer,
+  -- Varredura: leitura da lista completa por -criado_em. A fase A também é uma varredura
+  -- (recebe um varredura_id ao começar). Cada entrega lida grava visto_varredura = id; a
+  -- autoverificação compara count(*) WHERE visto_varredura = id com o total do portal.
+  varredura_id             bigint NOT NULL DEFAULT 0 CHECK (varredura_id >= 0),
+  varredura_offset         integer CHECK (varredura_offset >= 0),
   varredura_iniciada_em    timestamptz,
   varredura_teve_erro      boolean NOT NULL DEFAULT false,
   ultima_reconciliacao_em  timestamptz,         -- fim da última varredura completa sem erro
 
   conta_estado             jsonb,               -- última resposta de /conta/estado (sem envio_link)
   painel_por_status        jsonb,               -- só a contagem por status, para auditoria (I10)
+  -- Ciclos seguidos em que a contagem local por status divergiu do painel; alerta a partir de 2.
+  contagem_divergente_ciclos integer NOT NULL DEFAULT 0 CHECK (contagem_divergente_ciclos >= 0),
   contadores               jsonb NOT NULL DEFAULT '{}', -- requisicoes, logins, renovacoes, erros_429, erros_5xx...
   atualizado_em            timestamptz NOT NULL DEFAULT now()
 );
@@ -177,9 +199,9 @@ CREATE TABLE saude_rotas (
   desde                timestamptz NOT NULL DEFAULT now(),
   ultimo_sucesso_em    timestamptz,
   ultima_falha_em      timestamptz,
-  falhas_consecutivas  integer NOT NULL DEFAULT 0,
+  falhas_consecutivas  integer NOT NULL DEFAULT 0 CHECK (falhas_consecutivas >= 0),
   ultimo_erro          text,
-  latencia_ms          integer
+  latencia_ms          integer CHECK (latencia_ms >= 0)
 );
 
 INSERT INTO saude_rotas (rota) VALUES ('login'), ('renovar'), ('conta'), ('lista'), ('detalhe'), ('painel');
@@ -196,7 +218,7 @@ CREATE TABLE alertas (
   tipo             text NOT NULL,
   codigo_rastreio  text,
   detalhes         jsonb NOT NULL DEFAULT '{}',
-  contagem         integer NOT NULL DEFAULT 1,
+  contagem         integer NOT NULL DEFAULT 1 CHECK (contagem >= 1),
   primeiro_em      timestamptz NOT NULL DEFAULT now(),
   ultimo_em        timestamptz NOT NULL DEFAULT now(),
   resolvido_em     timestamptz
@@ -204,3 +226,5 @@ CREATE TABLE alertas (
 
 CREATE UNIQUE INDEX alertas_abertos_chave_idx ON alertas (chave) WHERE resolvido_em IS NULL;
 CREATE INDEX alertas_recentes_idx ON alertas (ultimo_em DESC);
+-- Tela de detalhe: alertas de uma entrega.
+CREATE INDEX alertas_codigo_idx ON alertas (codigo_rastreio) WHERE codigo_rastreio IS NOT NULL;

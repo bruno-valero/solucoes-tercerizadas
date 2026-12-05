@@ -170,3 +170,38 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
   **Verificado:** subida do zero com base vazia em 27 s; data `"2026-12-07"` sem deslocamento; migração editada é bloqueada; credenciais vazias são recusadas antes de qualquer requisição.
 - **Erro da IA:** ela removeu as cópias de trabalho dos agentes logo depois de integrá-las (limpeza correta), e isso **impediu retomar o agente do portal falso**, que tinha o código no contexto. Foi preciso um agente novo. Lição: só remover uma cópia de trabalho quando o agente não for mais necessário.
 - **Segunda ideia do candidato:** depois das correções, **lançar de novo a revisão** dos três modelos sobre o resultado, antes de seguir para o coletor.
+
+## 16. Segunda rodada do ponto de controle 1 e fechamento
+
+- **Segunda rodada (ideia do candidato, entrada 15):** os três revisores conferiram as correções A–D.
+  - **Veredito unânime:** pode fechar depois de pequenos ajustes; nada bloqueia o coletor.
+  - **Itens confirmados:** Haiku e Sonnet confirmaram 9 de 10; Opus, 8 de 10. Os parciais eram credenciais e portas.
+
+  | | Achado mais forte |
+  |---|---|
+  | Haiku | Comentários do portal falso diziam "**observado**" sobre o que nunca vimos (o real nunca mandou um 429) |
+  | Sonnet | Um campo novo no portal **mudaria o hash de todas as ~3 mil entregas**, e a reconciliação pediria ~3 mil detalhes (6–10 min de tráfego) diante da equipe |
+  | Opus | **Erro da IA** no `.env.example`, testado: a orientação de usar `$$` quebrava a senha no `make dev`, porque o Node não converte `$$`. Também: a base da contingência ficava com dados velhos quando o falso reiniciava |
+
+  **Divergência:** o Haiku sugeriu uma migração nova `0002`; o Sonnet, editar a `0001`. A IA seguiu o Sonnet: a `0001` só tinha sido aplicada na base local, que é zerada, e o schema num arquivo só é mais fácil de defender.
+- **Pedido do candidato antes de aprovar:** uma explicação mais clara do hash da reconciliação. Ele aprovou o fechamento depois dela.
+- **Fechamento, feito pela IA:**
+  - **Hash da reconciliação:** cobre só os campos do contrato, com chaves ordenadas (`hashEntregaLista`, com teste). Campos desconhecidos ficam só no JSON bruto, e o bruto vem sempre da lista.
+  - **Credenciais:** regra estrita que recusa vazio, `""` e espaços; vale também no `make dev`. A API e o migrador no host não recebem mais a senha. A contingência usa um **arquivo de sobreposição** do Compose, então as credenciais reais não chegam ao coletor do falso nem por engano. O `.env.example` orienta usar só aspas simples.
+  - **Contingência sempre do zero**, com healthcheck do falso.
+  - **Banco:** `CHECK`s de coerência; `bigint` lido como número; o migrador falha se uma migração aplicada sumir; `.gitattributes` fixa o fim de linha dos `.sql`.
+  - **Decisão da IA:** a proposta falava em "não negatividade", mas a IA pôs `CHECK`s **só no que o nosso código escreve**. Um frete negativo vindo do portal é gravado e marcado pela validação, em vez de a entrega se perder.
+- **Fechamento, feito pelo agente do falso**, retomado com o contexto porque a cópia de trabalho foi mantida (lição da entrada 15):
+  - "observado" só onde há amostra;
+  - mutação silenciosa só em campos corrigíveis, nunca em `criado_em`;
+  - o link de envio fora do log.
+- **Verificado com a base zerada:**
+  - 170 testes passam e o typecheck também;
+  - os `CHECK`s recusam o incoerente e aceitam dado estranho do portal;
+  - o migrador recusa uma migração fantasma;
+  - a contingência sobe com volume próprio, e o coletor dela recebe `demo`, não as credenciais reais.
+- **Achados da IA nesta etapa:**
+  - os testes do falso **provaram as ressalvas do princípio de paginação**, agora registradas em `docs/modelo.md`;
+  - em `-atualizado_em`, uma entrega que muda durante a leitura falta naquela passada e é pega no ciclo seguinte;
+  - com empates instáveis houve saltos em 3 de 5 sementes. Por isso a autoverificação e a reconciliação não são opcionais.
+- **Ponto de controle 1 fechado.** Próximo passo: a etapa 6, o núcleo do coletor, que abre com o teste de integração do banco e as guardas de partida.

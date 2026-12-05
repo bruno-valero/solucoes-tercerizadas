@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "start": "node src/principal.ts",
-    "dev": "node --env-file=../../.env --watch src/principal.ts"
+    "dev": "node --watch src/principal.ts"
   },
   "dependencies": {
     "@fastify/static": "^8.2.0",

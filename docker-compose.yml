@@ -1,8 +1,9 @@
 name: rotacerta
 
 # Uma imagem só para migrar, api, coletor e portal-falso; muda apenas o comando.
-# O portal falso roda num PROJETO SEPARADO (make falso → -p rotacerta-falso), com volume
-# próprio: a base do portal real nunca se mistura com a do falso.
+# O portal falso roda num PROJETO SEPARADO (make falso → -p rotacerta-falso, com
+# docker-compose.falso.yml por cima), com volume próprio: a base do portal real nunca se
+# mistura com a do falso.
 x-app: &app
   build: .
   image: rotacerta-app
@@ -11,6 +12,7 @@ x-app: &app
     # (porta do host) serve só para `make dev`.
     DATABASE_URL: postgres://rotacerta:rotacerta@db:5432/rotacerta
     PORTA_API: "3000"
+    HOST_API: "0.0.0.0"   # dentro do contêiner; no host a porta só é publicada em 127.0.0.1
 
 services:
   db:
@@ -69,20 +71,6 @@ services:
     depends_on:
       migrar:
         condition: service_completed_successfully
-    restart: unless-stopped
-
-  # Contingência da demo: só sobe com `--profile falso` (make falso), em projeto separado.
-  # Credenciais próprias (demo/demo123); as credenciais reais nunca chegam aqui.
-  portal-falso:
-    <<: *app
-    profiles: ["falso"]
-    command: ["node", "apps/portal-falso/src/principal.ts"]
-    environment:
-      PORTA: "4010"
-      HOST: "0.0.0.0"
-    ports:
-      # Front-end original do portal e rotas /_controle para provocar falhas ao vivo.
-      - "127.0.0.1:${PORTA_FALSO_HOST:-4010}:4010"
     restart: unless-stopped
 
 volumes:

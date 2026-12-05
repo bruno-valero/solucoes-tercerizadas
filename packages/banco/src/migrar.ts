@@ -1,6 +1,6 @@
 // Migrador: aplica migracoes/NNNN_*.sql ainda não aplicadas, em ordem,
 // cada uma em sua transação, registrando-as em _migracoes com o checksum do conteúdo.
-// Uma migração já aplicada que tenha sido editada depois faz o migrador falhar.
+// Uma migração já aplicada que tenha sido editada ou apagada depois faz o migrador falhar.
 // Uso: node packages/banco/src/migrar.ts
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
@@ -52,7 +52,13 @@ async function migrar(): Promise<void> {
       select nome, checksum from _migracoes`;
     for (const { nome, checksum: gravado } of aplicadas) {
       const conteudo = conteudos.get(nome);
-      if (conteudo !== undefined && gravado !== null && gravado !== checksum(conteudo)) {
+      if (conteudo === undefined) {
+        throw new Error(
+          `a migração ${nome} está aplicada na base mas o arquivo não existe mais; ` +
+            `restaure o arquivo ou zere a base (make zerar) se ainda estiver em desenvolvimento`,
+        );
+      }
+      if (gravado !== null && gravado !== checksum(conteudo)) {
         throw new Error(
           `a migração ${nome} foi alterada depois de aplicada; crie uma nova migração ` +
             `ou zere a base (make zerar) se ainda estiver em desenvolvimento`,

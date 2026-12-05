@@ -1,0 +1,29 @@
+# Contingência da demo (make falso): sobreposto a docker-compose.yml, sempre no projeto
+# separado rotacerta-falso (volume próprio). Acrescenta o portal falso e aponta o coletor
+# para ele, com as credenciais do falso: as credenciais reais do .env nunca chegam aqui.
+services:
+  portal-falso:
+    build: .
+    image: rotacerta-app
+    command: ["node", "apps/portal-falso/src/principal.ts"]
+    environment:
+      PORTA: "4010"
+      HOST: "0.0.0.0"
+    ports:
+      # Front-end original do portal e rotas /_controle para provocar falhas ao vivo.
+      - "127.0.0.1:${PORTA_FALSO_HOST:-4010}:4010"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4010/_controle/estado').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  coletor:
+    environment:
+      PORTAL_URL: http://portal-falso:4010
+      RC_LOGIN: demo
+      RC_SENHA: demo123
+    depends_on:
+      portal-falso:
+        condition: service_healthy

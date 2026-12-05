@@ -5,6 +5,9 @@ import { criarConexao } from "@rotacerta/banco";
 import Fastify from "fastify";
 
 const porta = Number(process.env.PORTA_API ?? 3000);
+// No host (make dev) só escuta localmente; no Compose a imagem define HOST_API=0.0.0.0
+// e a porta é publicada só em 127.0.0.1.
+const host = process.env.HOST_API ?? "127.0.0.1";
 const pastaWeb = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 
 const sql = criarConexao();
@@ -43,4 +46,4 @@ async function encerrar(sinal: string) {
 process.on("SIGTERM", () => void encerrar("SIGTERM"));
 process.on("SIGINT", () => void encerrar("SIGINT"));
 
-await app.listen({ port: porta, host: "0.0.0.0" });
+await app.listen({ port: porta, host });

@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 6 — 2026-12-04 (Brasília). Rev. 6: onda 1 e correções do ponto de controle 1. Rev. 5: resultados do lote de validação. Incorpora seis revisões críticas independentes:
+Revisão 7 — 2026-12-05 (Brasília). Rev. 7: fechamento do ponto de controle 1. Rev. 6: onda 1 e correções do ponto de controle 1. Rev. 5: resultados do lote de validação. Incorpora seis revisões críticas independentes:
 - Rev. 1: Sonnet;
 - Rev. 2: Sonnet e Opus;
 - Rev. 3: Haiku, Sonnet e Opus.
@@ -19,8 +19,9 @@ Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do re
 4. Lote único de 12 requisições somente leitura, salvo em `amostras-api/` com segredos redigidos. Total até agora: ~23 requisições à API e ~8 a arquivos estáticos, nenhum 429.
 5. Schemas Zod de todas as rotas (`packages/contratos`), validados contra as amostras e com testes negativos.
 6. **Etapa 1:** repositório Git, com checagem de segredos, publicado como privado em `bruno-valero/solucoes-tercerizadas` (renomeado de `rotacerta-sync` por decisão do candidato: mesmo nome da pasta); README vivo; diário.
-8. **Onda 1 (etapas 3, 4b e 5) e ponto de controle 1:** esqueleto, schema e portal falso integrados; revisão independente (Haiku × Sonnet × Opus) e correções A–D (ver etapa 5b).
 7. **Etapa 2:** lote de validação concluído (ver relatório em `amostras-api/validacao/README.md`).
+8. **Onda 1 (etapas 3, 4b e 5) e ponto de controle 1:** esqueleto, schema e portal falso integrados; revisão independente (Haiku × Sonnet × Opus) e correções A–D (ver etapa 5b).
+9. **Ponto de controle 1 fechado** depois da segunda rodada de revisão e dos ajustes finais (hash da reconciliação, credenciais, contingência sempre do zero, `CHECK`s), verificado com a base zerada.
 
 ## O que se sabe do portal
 
@@ -51,11 +52,12 @@ Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do re
 
 ### Fatos verificados nas amostras
 
-**16 entregas distintas.** As entregas cobrem só 5 dos 8 status: faltam `aguardando_coleta`, `em_transferencia` e `em_rota_entrega`. A primeira versão deste plano dizia "20/20" contando repetições; foi corrigido.
+**62 entregas distintas, cobrindo os 8 status** (amostras iniciais + lote de validação; detalhes e origem de cada invariante em `docs/modelo.md`). Histórico das correções: a primeira versão deste plano dizia "20/20" contando repetições (eram 16 entregas, 5 dos 8 status); o lote de validação ampliou a base.
 
-- `atualizado_em` é igual ao `ocorrido_em` da última ocorrência (16/16).
-- Os históricos vêm em ordem cronológica, e o último item do histórico é igual a `ultima_ocorrencia` (16/16).
-- O status corresponde ao tipo da última ocorrência (16/16, nos 5 status cobertos).
+- `atualizado_em` é igual ao `ocorrido_em` da última ocorrência (62/62).
+- O status corresponde ao tipo da última ocorrência (62/62, nos 8 status); tipo novo visto na validação: `nova_tentativa` → `em_rota_entrega`.
+- `entregue_em` existe se e somente se o status é `entregue` (62/62).
+- Os históricos vêm em ordem cronológica, começam com `entrega_registrada` em `criado_em`, e o último item é igual a `ultima_ocorrencia` (nos históricos completos amostrados).
 - Diferença de 78 contra 77 canceladas entre a lista e o painel: são capturas feitas com 15 min de intervalo. Não é inconsistência.
 
 **Ressalvas:**
@@ -122,10 +124,10 @@ Alvos do Makefile:
 | `make do-zero` | `zerar` + build sem cache + `local`: ensaio cronometrado |
 | `make logs` / `make parar` | Logs do coletor / para os serviços mantendo os dados |
 | `make testar` | Typecheck, validação das amostras e testes |
-| `make falso` / `falso-parar` / `falso-zerar` | Contingência contra o portal falso, em **projeto e volume separados** (`-p rotacerta-falso`), com credenciais próprias (`demo`) e portas próprias; o falso fica em `localhost:4010` (front-end original e `/_controle`) |
-| `make credenciais` | Usado por `local` e `do-zero`: falha antes de qualquer requisição se `RC_LOGIN`/`RC_SENHA` estiverem vazios |
+| `make falso` / `falso-parar` | Contingência contra o portal falso, em **projeto e volume separados** (`-p rotacerta-falso`) e **sempre do zero** (`falso` apaga a base antes de subir; `falso-parar` também): o falso guarda as entregas só na memória e as regenera ao reiniciar, então uma base que sobrevivesse a ele ficaria com dados que ele não tem. `docker-compose.falso.yml` acrescenta o serviço do falso (com healthcheck, e o coletor espera por ele) e troca destino e credenciais do coletor (`demo`): as credenciais reais nunca chegam à contingência. Portas próprias; o falso fica em `localhost:4010` (front-end original e `/_controle`) |
+| `make credenciais` | Usado por `local`, `do-zero` e `dev`: falha antes de qualquer requisição se `RC_LOGIN`/`RC_SENHA` estiverem vazios, só com aspas (`""`, `''`) ou só com espaços (um login vazio gastaria o limite de login do portal). O coletor repete a checagem ao iniciar (etapa 6), cobrindo `docker compose up` direto |
 
-Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não copiar `.env.example` por cima de um `.env` existente; credenciais só no serviço `coletor`; a identidade do portal (URL e login) fica gravada no banco e o coletor recusa misturar bases.
+Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não copiar `.env.example` por cima de um `.env` existente; credenciais só no serviço `coletor`, também no `make dev` (a API e o migrador recebem só `DATABASE_URL` e `PORTA_API`); senha com caracteres especiais vai entre **aspas simples** no `.env` (lidas literalmente pelo Compose e pelo Node); a API escuta só em `127.0.0.1` no host e em `0.0.0.0` dentro do contêiner; `.gitattributes` fixa LF nos `.sql` (o checksum do migrador); o migrador falha se uma migração aplicada foi editada **ou apagada**; a identidade do portal (URL e login) fica gravada no banco e o coletor recusa misturar bases.
 
 ### Sessão e conta
 
@@ -149,15 +151,16 @@ Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não cop
 | **Gravação:** com concorrência 1, as respostas são aplicadas na ordem. Se `atualizado_em` regredir, o detalhe é buscado de novo; **confirmada a regressão, o portal vence** e o log registra a anomalia | Resolve a tensão entre "não regredir por erro" e "o portal é a fonte da verdade" |
 | **Histórico** substituído por inteiro a cada detalhe, na **mesma transação** da entrega. `historico_ate` = `atualizado_em` do detalhe aplicado. **Pendente** se `atualizado_em ≠ historico_ate` **ou** se a `ultima_ocorrencia` da lista for diferente da última guardada. Se o histórico novo vier **menor** que o guardado, grava mas alerta | Atomicidade; não depende só da hipótese sobre `atualizado_em` |
 | Detalhe com falha: tentativas limitadas com backoff; 404 → candidata a ausente; `formato_inesperado` → grava o bruto e alerta | Itens problemáticos não consomem o orçamento para sempre |
-| **Reconciliação** periódica (período definido pelo orçamento medido; ~15–30 min no modo demo): varredura completa por `-criado_em` comparando **hash do JSON bruto normalizado, incluindo `ultima_ocorrencia`**; divergência → detalhe. Uma entrega só vira `ausente_no_portal` se faltar numa **varredura completa sem erro** **e** o detalhe devolver **404**; volta ao normal se reaparecer. Contagens contra `painel/resumo` só alertam após divergência persistente em 2 ciclos | Pega mudanças sem ocorrência, ocorrências retroativas e remoções, sem falso alarme na frente da equipe |
+| **Reconciliação** periódica (período definido pelo orçamento medido; ~15–30 min no modo demo): varredura completa por `-criado_em` comparando o **hash dos campos do contrato** (`hashEntregaLista` em `packages/contratos`: só os campos de `EntregaResumo`, incluindo `ultima_ocorrencia`, com chaves ordenadas); divergência → detalhe. Campos desconhecidos ficam só no JSON bruto: um campo novo no portal não muda o hash de todas as entregas (o que pediria ~3 mil detalhes de uma vez), nem uma reordenação de chaves. **O bruto vem sempre da lista**; o detalhe só troca o histórico. Uma entrega só vira `ausente_no_portal` se faltar numa **varredura completa sem erro** **e** o detalhe devolver **404**; volta ao normal se reaparecer. Contagens contra `painel/resumo` só alertam após divergência persistente em 2 ciclos | Pega mudanças sem ocorrência, ocorrências retroativas e remoções, sem falso alarme na frente da equipe |
 
 ### Dados e validação
 
 | Decisão | Motivo |
 |---|---|
-| Por item, só `codigo_rastreio` e `atualizado_em` são obrigatórios. Se o item não passa no schema completo: o **JSON bruto** (a verdade mais recente) é gravado, os campos tipados que falharam **mantêm o valor anterior**, a entrega fica marcada `formato_inesperado` com a lista de campos, e há aviso no log e na interface. **Um item nunca derruba a página nem o ciclo** | "Não deve quebrar" sem esconder a quebra de contrato |
+| Por item, só `codigo_rastreio` é obrigatório (`atualizado_em` ausente ou inválido também vira `formato_inesperado`; a varredura cobre a entrega). Se o item não passa no schema completo: o **JSON bruto** (a verdade mais recente) é gravado, os campos tipados que falharam **mantêm o valor anterior**, a entrega fica marcada `formato_inesperado` com a lista de campos, e há aviso no log e na interface. **Um item nunca derruba a página nem o ciclo** | "Não deve quebrar" sem esconder a quebra de contrato |
 | Envelope inesperado (sem `itens` ou `total`) → falha da rota: saúde degradada e backoff | Distingue item ruim de rota ruim |
 | JSON bruto guardado; campos desconhecidos preservados nele; enums abertos | Preserva informação nova e o texto original das datas |
+| `CHECK`s no banco **só no que o nosso código escreve** (contadores, offsets, coerência como `ausente_no_portal ⇔ ausente_desde`); **nunca em dado do portal** (um frete negativo é gravado e marcado pela validação Zod) | Um bug do coletor vira erro visível, e um dado estranho do portal não faz a entrega se perder |
 | Status **gravado literalmente**; a máquina de estados (status × última ocorrência) só gera alertas | "Guarde o status como o portal informa" |
 | `numeric` para dinheiro e peso; `timestamptz` para datas | Float acumula erro; fuso explícito |
 | Nunca registrar token, cookie, senha ou `envio_link`; `.gitignore` cobre `.env` e `.env.*`, exceto `.env.example` | Credenciais fora do código e dos logs |
@@ -186,8 +189,8 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 | 4 | `docs/modelo.md`: máquina de estados, invariantes, modelo de carga ✅ | 2 |
 | 4b | **Schema do banco** (migração SQL inicial): contrato entre coletor e API ✅ | 4 (paralelo a 3 e 5) |
 | 5 | Portal falso mínimo, com gerador de volume ✅ | 2 |
-| 5b | **Correções do ponto de controle 1** (A: bloqueadores da demo; B: schema; C: fidelidade do portal falso; D: textos) e **nova revisão independente** dos três modelos sobre o resultado | 3, 4b, 5 |
-| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 5b |
+| 5b | **Correções do ponto de controle 1** (A: bloqueadores da demo; B: schema; C: fidelidade do portal falso; D: textos), **nova revisão independente** dos três modelos e ajustes finais ✅ | 3, 4b, 5 |
+| 6 | Núcleo do coletor. **Abre com:** teste de integração do `packages/banco` (migração, `CHECK`s, upsert); **guardas de partida** antes de qualquer requisição (advisory lock próprio, com chave diferente da do migrador; checagem atômica da identidade do portal; credenciais vazias → modo `parado`). **Depois:** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 5b |
 | 7 | **Testes de cenário** no portal falso: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada), conferir que **base = portal** | 6 |
 | 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir duração da carga, atraso de visibilidade, comportamento do limite e da sessão; reconciliação em **modo observação**; reler ~10 entregas após ~30 min | 7 |
 | 9 | Reconciliação completa; ajustes a partir das medições | 8 |
@@ -198,7 +201,7 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 | 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 |
 
 **Revisão independente em cada ponto de controle.** Ao fim de cada ponto abaixo, o código é revisado por três agentes (Haiku × Sonnet × Opus), sem o contexto da conversa, com o mesmo prompt; as conclusões são comparadas antes de seguir:
-1. onda 1 (etapas 3, 4b e 5);
+1. onda 1 (etapas 3, 4b e 5) — **fechado** após duas rodadas;
 2. núcleo do coletor e testes de cenário (etapas 6 e 7) — **o mais importante**;
 3. API e interface (etapa 10).
 
