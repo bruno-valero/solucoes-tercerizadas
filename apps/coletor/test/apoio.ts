@@ -9,6 +9,7 @@ import { criarBancoMigrado, encerrarBancos, PULAR, type BancoTeste } from "../..
 import { criarPortalFalso, type OpcoesPortalFalso, type PortalFalso } from "../../portal-falso/src/index.ts";
 import { executarColetor, type OpcoesColetor } from "../src/coletor.ts";
 import { criarConexao } from "@rotacerta/banco";
+import { hashEntregaLista } from "@rotacerta/contratos";
 import type { Config } from "../src/config.ts";
 import { OPCOES_CONEXAO_LOCK, type FabricaConexaoLock } from "../src/guardas.ts";
 import { ClientePortal } from "../src/http.ts";
@@ -93,6 +94,8 @@ export function configDe(portal: PortalFalso, extra: Partial<Config> = {}): Conf
     timeoutMs: 3_000,
     timeoutAuthMs: 3_000,
     loginsPorHora: 100,
+    modo: "demo",
+    margemIncrementalMs: 300_000,
     ...extra,
   };
 }
@@ -186,4 +189,73 @@ export function loginOk(cookie = "cookie-stub-1"): { status: number; corpo: unkn
     corpo: { access_token: "eyJh.stub.token", expira_em: new Date(Date.now() + 180_000).toISOString(), liberado: true },
     cabecalhos: { "Set-Cookie": `rc_rt=${cookie}; HttpOnly; Path=/api/_/auth; Max-Age=28800` },
   };
+}
+
+/** Opções de um coletor rápido para os testes de sincronização (ritmo alto, incremental curto). */
+export const RAPIDO: Partial<OpcoesColetor> = {
+  limitador: { ritmoInicial: 300, ritmoMaximo: 300 },
+  sincronizador: { incrementalMs: [150, 250], progressoMs: 1_000, ociosoMaxMs: 100, fila: { backoffBaseMs: 200, backoffTetoMs: 1_000 } },
+};
+
+const chaveOc = (o: unknown) => {
+  const x = (o ?? {}) as Record<string, unknown>;
+  return JSON.stringify([x.tipo ?? null, x.descricao ?? null, x.local ?? null, x.ocorrido_em ?? null]);
+};
+
+/**
+ * Critério I11 (base = portal): para cada entrega do portal, uma linha no banco com o hash dos campos
+ * do contrato igual ao do portal e o histórico igual (mesma ordem, sem lacunas nem duplicatas), sem
+ * histórico pendente. Devolve as divergências (vazio = convergiu). `ignorar`: códigos fora do critério.
+ */
+export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set()): Promise<string[]> {
+  const portal = amb.portal.controle.entregas();
+  const linhas = await amb.banco.sql<{ codigo_rastreio: string; hash_lista: string; historico_pendente: boolean }[]>`
+    select codigo_rastreio, hash_lista, historico_pendente from entregas`;
+  const porCodigo = new Map(linhas.map((l) => [l.codigo_rastreio, l]));
+  const ocs = await amb.banco.sql<{ codigo_rastreio: string; bruto: unknown }[]>`
+    select codigo_rastreio, bruto from ocorrencias order by codigo_rastreio, seq`;
+  const historicos = new Map<string, string[]>();
+  for (const o of ocs) {
+    const h = historicos.get(o.codigo_rastreio) ?? [];
+    h.push(chaveOc(o.bruto));
+    historicos.set(o.codigo_rastreio, h);
+  }
+  const problemas: string[] = [];
+  for (const p of portal) {
+    const codigo = p.codigo_rastreio as string;
+    if (ignorar.has(codigo)) continue;
+    const l = porCodigo.get(codigo);
+    if (!l) {
+      problemas.push(`${codigo}: falta no banco`);
+      continue;
+    }
+    if (l.hash_lista !== hashEntregaLista(p)) problemas.push(`${codigo}: campos do contrato diferentes`);
+    const esperado = (p.ocorrencias as unknown[]).map(chaveOc);
+    const guardado = historicos.get(codigo) ?? [];
+    if (JSON.stringify(esperado) !== JSON.stringify(guardado)) {
+      problemas.push(`${codigo}: histórico diferente (portal ${esperado.length}, banco ${guardado.length})`);
+    }
+    if (l.historico_pendente) problemas.push(`${codigo}: histórico pendente`);
+  }
+  return problemas;
+}
+
+/** Espera a carga terminar, a fila esvaziar e o I11 valer. Mostra as divergências se não convergir. */
+export async function esperarConvergencia(amb: Ambiente, timeoutMs = 60_000, ignorar?: Set<string>): Promise<void> {
+  let ultimas: string[] = [];
+  try {
+    await esperarAte(
+      async () => {
+        const [e] = await amb.banco.sql<{ fase_a_concluida: boolean }[]>`select fase_a_concluida from estado_coletor`;
+        const [f] = await amb.banco.sql<{ n: number }[]>`select count(*) as n from fila_detalhes`;
+        if (!e!.fase_a_concluida || f!.n > 0) return false;
+        ultimas = await divergencias(amb, ignorar);
+        return ultimas.length === 0;
+      },
+      timeoutMs,
+      "convergência (I11)",
+    );
+  } catch (e) {
+    throw new Error(`${(e as Error).message}: ${ultimas.slice(0, 8).join(" | ") || "carga ou fila não terminaram"}`);
+  }
 }
