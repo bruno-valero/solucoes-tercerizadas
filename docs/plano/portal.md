@@ -32,4 +32,4 @@ Fatos **validados** ou **observados** em respostas reais. As evidências estão 
 
 - Nunca provocar 429, enumerar códigos de rastreio, usar `por_pagina` extremo ou testar rotas que o front-end não usa (ex.: `/v1`). Isso parece exploração, e a equipe observa o tráfego.
 - Toda requisição passa pelo limitador (ver [`sincronizacao.md`](sincronizacao.md)).
-- `X-RC-Client: portal-web/3.4.1` (obrigatório) e **`User-Agent` próprio** (`rotacerta-sync/x`), com a decisão explicada no README: a identificação honesta fica no `User-Agent`, que o portal não verifica.
+- `X-RC-Client: portal-web/3.4.1` (obrigatório) e **`User-Agent` próprio** (`rotacerta-sync/0.1`, sem dados pessoais), com a decisão explicada no README: a identificação honesta fica no `User-Agent`, que o portal não verifica.
