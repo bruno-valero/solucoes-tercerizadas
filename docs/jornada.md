@@ -269,3 +269,14 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
      - o `CLAUDE.md` orienta abrir o índice e depois só o arquivo necessário.
    - **Por quê:** menos contexto por leitura e um lugar óbvio para cada informação nova. O custo é ter mais arquivos e links, conferidos por script (0 quebrados).
 
+5. **As diretrizes viram hábito.**
+   - **Decisão do candidato:** depois de ver as diretrizes da Anthropic e da OpenAI confirmarem a ideia das pastas, ele pediu que elas fossem para o `CLAUDE.md` como prática permanente, não só para esta reorganização.
+   - **Conclusão:** o `CLAUDE.md` ganhou a seção "Documentation practice", com as fontes. Ela pede:
+     - menos de 500 linhas por arquivo, virando pasta com índice ao se aproximar do limite;
+     - sumário acima de 100 linhas;
+     - índice a um nível de profundidade, com "leia quando";
+     - nomes por assunto;
+     - cada informação num lugar só;
+     - origem marcada em cada afirmação sobre o portal, com as incertezas no registro;
+     - conferência de linhas e links depois de cada mudança.
+   - **Por quê:** o `CLAUDE.md` é carregado em toda sessão. O que está nele é seguido sempre, por qualquer agente, sem depender de alguém lembrar.

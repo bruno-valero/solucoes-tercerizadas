@@ -32,6 +32,20 @@ make ajuda                  # Docker targets (local, dev, falso, zerar...)
 - Sync vs domain: the collector only checks sync-fidelity invariants (group S in `docs/modelo/invariantes.md`); business judgments (odd values, odd status transitions) belong to a domain layer, not to sync.
 - Agents: never use the Fable model unless the user orders it; choose model and effort proportional to the task.
 
+## Documentation practice
+
+Adopted from Anthropic's [skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) and [context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) guidance and OpenAI's [harness engineering](https://openai.com/index/harness-engineering/) article: context is finite, and an agent should load only what the task needs. Apply these rules every time a doc is written or edited, not only in audits.
+
+- **Size:** keep each Markdown file well under **500 lines**. When a file approaches that, or mixes subjects that change at different rates, turn it into a folder with the same name: a `README.md` index plus one file per coherent subject.
+- **Table of contents:** a file longer than **100 lines** starts with one, so a partial read still shows its full scope.
+- **One level deep:** the index links directly to every file in its folder, with a "read when" column. Avoid chains (index → A → B): agents may read nested references only partially.
+- **Descriptive names, by subject:** `sincronizacao.md`, not `parte2.md`.
+- **One fact, one place:** never copy a fact between files; link to it. When editing a subject, check the other files that touch it for contradictions and stale facts.
+- **Provenance:** mark claims about the portal as observed, validated, inferred or hypothesis; every inferred claim or hypothesis has a row in `docs/modelo/incertezas.md`.
+- **Concise:** each paragraph must justify its token cost. Root files (`CLAUDE.md`, `README.md`) are maps; detail lives in `docs/`.
+- **Exceptions:** `docs/jornada.md` (chronological, append-only) and `desafio.md` (faithful transcription) are not split.
+- **Check after doc changes:** line counts (`wc -l`) and that every relative Markdown link resolves.
+
 ## What is being built
 
 A **local** application that integrates with the RotaCerta Logística shipper portal (`https://rotacerta.solucoesterceirizadas.com.br`). It has three parts:
