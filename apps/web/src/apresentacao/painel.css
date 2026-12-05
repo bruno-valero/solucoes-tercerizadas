@@ -1,0 +1,551 @@
+.painel {
+  display: grid;
+  gap: 1rem;
+}
+
+.painel-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.painel-cabecalho h1 {
+  font-size: 1.65rem;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.painel-indicadores,
+.painel-visoes,
+.painel-visoes-laterais {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.painel-indicadores {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+}
+
+.painel-visoes {
+  grid-template-columns: minmax(21rem, 32fr) minmax(0, 68fr);
+}
+
+.painel-visoes-laterais {
+  grid-template-rows: auto 1fr;
+}
+
+.painel-bloco {
+  min-width: 0;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.painel-bloco h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.painel-indicador dt {
+  font-weight: 600;
+}
+
+.painel-indicador-gatilho {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  font-weight: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: help;
+}
+
+.painel-indicador-clicavel,
+.painel-indicador-clicavel .painel-indicador-gatilho {
+  cursor: pointer;
+}
+
+.painel-indicador:has(.tooltip[data-aberto="true"]) {
+  border-color: color-mix(in srgb, var(--destaque) 45%, var(--borda));
+}
+
+.painel-indicador dd {
+  margin: 0;
+  text-align: left;
+}
+
+.painel-indicador-numero {
+  font-size: 2rem;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-indicador-numero small {
+  font-size: 0.95rem;
+  letter-spacing: normal;
+}
+
+.painel-auxiliar {
+  font-size: 0.875rem;
+  color: var(--texto-suave);
+}
+
+.painel-mapa {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  row-gap: 1rem;
+}
+
+.painel-mapa > h2 {
+  margin: 0;
+}
+
+.painel-grade-uf {
+  align-self: center;
+  width: 100%;
+  max-width: 20.5rem;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.painel-grade-uf > div {
+  min-width: 0;
+}
+
+.painel-uf {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 44px;
+  padding: 0.1rem 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  background: var(--uf-fundo);
+  border-color: var(--borda);
+}
+
+.painel-uf-nivel-0 { --uf-fundo: var(--fundo); }
+.painel-uf-nivel-1 { --uf-fundo: color-mix(in srgb, var(--destaque) 15%, var(--superficie)); }
+.painel-uf-nivel-2 { --uf-fundo: color-mix(in srgb, var(--destaque) 27%, var(--superficie)); }
+.painel-uf-nivel-3 { --uf-fundo: color-mix(in srgb, var(--destaque) 39%, var(--superficie)); }
+.painel-uf-nivel-4 { --uf-fundo: color-mix(in srgb, var(--destaque) 51%, var(--superficie)); }
+
+.painel-uf:hover,
+.tooltip[data-aberto="true"] > .painel-uf {
+  border-color: var(--destaque);
+}
+
+.painel-legenda-mapa,
+.painel-escala-uf,
+.painel-legenda-grafico {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.painel-legenda-mapa {
+  justify-content: center;
+  flex-wrap: wrap;
+  color: var(--texto-suave);
+  font-size: 0.8rem;
+}
+
+.painel-escala-uf {
+  gap: 0.15rem;
+}
+
+.painel-escala-uf i {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 3px;
+  background: var(--uf-fundo);
+  border: 1px solid var(--borda);
+}
+
+.painel-rodape-mapa > p {
+  text-align: center;
+  margin: 0 0 0.5rem;
+}
+
+.painel-descricao-etapas {
+  margin: -0.35rem 0 0;
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+.painel-barra-segmentada {
+  display: flex;
+  gap: 2px;
+  margin: 0.4rem 0;
+}
+
+.painel-segmento-etapa {
+  display: block;
+  min-width: 0;
+  flex-basis: 0;
+}
+
+.painel-segmento-gatilho {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  height: 1.65rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.painel-segmento-gatilho::before {
+  content: "";
+  height: 0.62rem;
+  background: var(--cor-etapa);
+}
+
+.painel-segmento-etapa:first-child .painel-segmento-gatilho::before {
+  border-start-start-radius: 1rem;
+  border-end-start-radius: 1rem;
+}
+
+.painel-segmento-etapa:last-child .painel-segmento-gatilho::before {
+  border-start-end-radius: 1rem;
+  border-end-end-radius: 1rem;
+}
+
+.painel-segmento-gatilho:hover::before,
+.painel-segmento-gatilho:focus-visible::before {
+  height: 0.85rem;
+}
+
+.etapa-aguardando_coleta { --cor-etapa: var(--texto-suave); }
+.etapa-coletada { --cor-etapa: var(--destaque); }
+.etapa-em_transferencia { --cor-etapa: #177b7c; }
+.etapa-em_rota_entrega { --cor-etapa: var(--alerta); }
+.etapa-entregue { --cor-etapa: var(--ok); }
+
+@media (prefers-color-scheme: dark) {
+  .etapa-em_transferencia { --cor-etapa: #70c5c6; }
+}
+
+.painel-etapas-numeros {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr));
+  gap: 0.55rem 0.75rem;
+  margin-top: 0.45rem;
+}
+
+.painel-etapas-numeros > div,
+.painel-etapas-resumo > div {
+  position: relative;
+}
+
+.painel-etapas-numeros a,
+.painel-etapas-resumo a {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.painel-etapas-numeros a:hover,
+.painel-etapas-resumo a:hover,
+.painel-etapas-numeros a:focus-visible,
+.painel-etapas-resumo a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.painel-etapas-numeros a::after,
+.painel-etapas-resumo a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.painel-etapas-numeros > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 0.12rem;
+}
+
+.painel-etapas-numeros dt {
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.painel-etapas-numeros dt::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.35rem;
+  border-radius: 50%;
+  background: var(--cor-etapa);
+  vertical-align: 0.07em;
+}
+
+.painel-etapas-numeros dd {
+  margin: 0;
+  text-align: left;
+  font-size: 1.55rem;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-etapas-resumo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--borda);
+  font-size: 0.85rem;
+}
+
+.painel-etapas-resumo > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.painel-etapas-resumo dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-etapas-resumo .painel-etapas-ocorrencia > * {
+  color: var(--erro);
+}
+
+.painel-legenda-grafico {
+  justify-content: center;
+  gap: 0.9rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.painel-marcador-serie {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.painel-marcador-serie::before {
+  content: "";
+  flex: none;
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 2px;
+  background: var(--serie);
+}
+
+.painel-serie-despachadas { --serie: var(--destaque); }
+.painel-serie-entregues { --serie: var(--ok); }
+
+.painel-tooltip-grafico {
+  display: grid;
+  min-width: 10.5rem;
+  gap: 0.3rem;
+}
+
+.painel-tooltip-metrica {
+  display: grid;
+  min-width: 10.5rem;
+  gap: 0.35rem;
+  font-size: 0.92rem;
+}
+
+.painel-tooltip-titulo {
+  font-size: 1.08rem;
+  line-height: 1.25;
+}
+
+.painel-tooltip-valor {
+  font-size: 1.47rem;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-tooltip-etapa-total {
+  font-size: 0.99rem;
+}
+
+.painel-tooltip-etapa-total > .painel-tooltip-valor {
+  color: var(--cor-etapa);
+}
+
+.painel-tooltip-grafico-data {
+  margin-bottom: 0.15rem;
+}
+
+.painel-tooltip-grafico-serie {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  font-size: 0.93rem;
+}
+
+.painel-tooltip-grafico-serie > strong {
+  color: var(--serie);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-grafico {
+  display: flex;
+  flex-direction: column;
+}
+
+.painel-visual-grafico {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 0.25rem 0.45rem;
+  font-size: 0.75rem;
+  color: var(--texto-suave);
+}
+
+.painel-eixo-y {
+  display: grid;
+  justify-items: end;
+  align-items: start;
+}
+
+.painel-eixo-y > span {
+  grid-area: 1 / 1;
+  position: relative;
+  transform: translateY(-50%);
+}
+
+.painel-eixo-x {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  justify-items: center;
+  white-space: nowrap;
+}
+
+.painel-eixo-y,
+.painel-eixo-x {
+  font-variant-numeric: tabular-nums;
+}
+
+.painel-plot {
+  position: relative;
+  min-height: 154px;
+  min-width: 0;
+}
+
+.painel-plot svg,
+.painel-dias {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.painel-barra-grafico {
+  fill: var(--serie);
+}
+
+.painel-linha-grade {
+  stroke: var(--borda);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.painel-dias {
+  display: flex;
+}
+
+.painel-dias > .tooltip {
+  flex: 1;
+  min-width: 0;
+}
+
+.painel-dia {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.painel-dia:focus-visible,
+.tooltip[data-aberto="true"] > .painel-dia {
+  background: color-mix(in srgb, var(--destaque) 15%, transparent);
+}
+
+.painel-dia:focus-visible {
+  outline-offset: -2px;
+}
+
+.painel-recentes-rolagem {
+  overflow-x: auto;
+}
+
+.painel-recentes table {
+  width: 100%;
+  min-width: 690px;
+}
+
+@media (max-width: 920px) {
+  .painel-visoes { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 800px) {
+  .painel-indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.painel-grafico-controles {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 500px) {
+  .painel-grafico-controles {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 0.35rem;
+    align-items: center;
+    margin-top: 0.65rem;
+  }
+
+  .painel-grafico-controles button {
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .painel-grafico-controles output {
+    display: grid;
+    text-align: center;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 400px) {
+  .painel-bloco { padding: 0.75rem; }
+  .painel-grade-uf { gap: 0.3rem; }
+  .painel-indicador-numero { font-size: 1.7rem; }
+}

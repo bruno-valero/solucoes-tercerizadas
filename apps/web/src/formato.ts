@@ -2,12 +2,18 @@
 import { ROTULO_STATUS, STATUS_CONHECIDOS } from "@rotacerta/contratos/constantes";
 
 const FUSO = "America/Sao_Paulo";
+const dataCivil = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: FUSO, year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+export const dataCivilSaoPaulo = (instante: number): string => dataCivil.format(instante);
 
 const dataHora = new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const dataHoraSegundos = new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const reais = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const numero = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 const inteiro = new Intl.NumberFormat("pt-BR");
+const tempoRelativo = new Intl.RelativeTimeFormat("pt-BR", { numeric: "always" });
 
 export const formatarDataHora = (iso: string | null | undefined): string => (iso ? dataHora.format(new Date(iso)) : "—");
 export const formatarDataHoraSegundos = (iso: string | null | undefined): string => (iso ? dataHoraSegundos.format(new Date(iso)) : "—");
@@ -35,14 +41,20 @@ export function registrarRelogioServidor(agoraServidorIso: string): void {
 }
 export const agoraServidor = (): number => Date.now() + deslocamentoServidorMs;
 
-/** "há 5 s", "há 3 min", "há 2 h", "há 4 d". `agora` em ms (do relógio do servidor, ajustado). */
-export function haQuanto(iso: string | null | undefined, agora: number): string {
+/** Idade de uma atualização em relação ao relógio do servidor. */
+export function haQuanto(iso: string | null | undefined, agora: number, estilo: "curto" | "longo" = "curto"): string {
   if (!iso) return "nunca";
-  const s = Math.max(0, Math.round((agora - Date.parse(iso)) / 1000));
-  if (s < 60) return `há ${s} s`;
-  if (s < 3600) return `há ${Math.floor(s / 60)} min`;
-  if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
-  return `há ${Math.floor(s / 86400)} d`;
+  const diferenca = (agora - Date.parse(iso)) / 1000;
+  const s = Math.max(0, Math.round(estilo === "longo" ? Math.abs(diferenca) : diferenca));
+  function rotulo(valor: number, unidade: Intl.RelativeTimeFormatUnit, abreviacao: string) {
+    if (estilo === "curto") return `há ${valor} ${abreviacao}`;
+    return tempoRelativo.format(diferenca > 0 ? -valor : valor, unidade);
+  }
+  if (estilo === "longo" && s === 0) return "agora";
+  if (s < 60) return rotulo(s, "second", "s");
+  if (s < 3600) return rotulo(Math.floor(s / 60), "minute", "min");
+  if (s < 86400) return rotulo(Math.floor(s / 3600), "hour", "h");
+  return rotulo(Math.floor(s / 86400), "day", "d");
 }
 
 const CONHECIDOS: readonly string[] = STATUS_CONHECIDOS;
@@ -52,7 +64,7 @@ export const statusConhecido = (status: string | null): boolean => status !== nu
 /** Rótulo amigável; status que a interface não conhece aparece literal, como o portal enviou. */
 export function rotuloStatus(status: string | null): string {
   if (status === null) return "—";
-  return (ROTULO_STATUS as Record<string, string>)[status] ?? status;
+  return Object.hasOwn(ROTULO_STATUS, status) ? ROTULO_STATUS[status as keyof typeof ROTULO_STATUS] : status;
 }
 
 /** Ordem do filtro: ciclo de vida primeiro, depois os desconhecidos em ordem alfabética. */

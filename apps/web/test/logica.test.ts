@@ -3,16 +3,42 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { formatarData, ordenarStatus, rotuloStatus } from "../src/formato.ts";
 import {
-  caixaPrecisaDeSincronizar,
   codigosQueMudaram,
   descreverErro,
   deveSolicitar,
   destaquesAtivos,
   DESTAQUE_MS,
+  estadoDoHistorico,
   explicarEspera,
   MAX_PEDIDOS,
   registrarDestaques,
+  situacaoHistorico,
 } from "../src/logica.ts";
+import { escalaDeContagens } from "../src/dominio/painel.ts";
+
+describe("estado do histórico no detalhe", () => {
+  const agora = Date.parse("2026-12-05T13:00:00Z");
+  const atualizado_em = new Date(agora).toISOString();
+  const contexto = { agora, demorou: false, pedidoFalhou: false, modo: "operando" };
+  const ultima_ocorrencia = { tipo: "avaria", descricao: "Avaria", local: "Filial", ocorrido_em: atualizado_em };
+  const entrega = {
+    historico_pendente: true, ausente_no_portal: false, historico_ate: null,
+    atualizado_em, ultima_ocorrencia, ocorrencias: [], fila: null,
+  };
+
+  it("distingue divergência do histórico recebido de uma busca em andamento", () => {
+    assert.equal(estadoDoHistorico(entrega, contexto).rotulo, "Buscando histórico…");
+    assert.equal(estadoDoHistorico({ ...entrega, historico_ate: atualizado_em }, contexto).rotulo, "Histórico divergente");
+    assert.equal(estadoDoHistorico({ ...entrega, historico_pendente: false }, contexto).rotulo, "Histórico em dia");
+  });
+
+  it("mostra a espera ou o limite de tentativas sem manter a mensagem de busca", () => {
+    const fila = { prioridade: 0, estado: "pendente" as const, tentativas: 1, proxima_tentativa_em: new Date(agora + 60_000).toISOString() };
+    assert.equal(estadoDoHistorico({ ...entrega, fila }, contexto).rotulo, "Aguardando nova tentativa");
+    assert.equal(estadoDoHistorico({ ...entrega, fila: { ...fila, estado: "esgotada" } }, contexto).rotulo, "Tentativas esgotadas");
+    assert.equal(estadoDoHistorico(entrega, { ...contexto, demorou: true }).rotulo, "Atualização pendente");
+  });
+});
 
 describe("destaque de linhas", () => {
   it("só marca o que mudou ou entrou, e só entre consultas da mesma lista", () => {
@@ -38,18 +64,6 @@ describe("destaque de linhas", () => {
   it("registrar descarta os prazos vencidos (o mapa não cresce sem limite)", () => {
     const prazos = registrarDestaques(registrarDestaques(new Map(), ["A", "B"], 0), ["C"], 10 * DESTAQUE_MS);
     assert.deepEqual([...prazos.keys()], ["C"]);
-  });
-});
-
-describe("caixa de busca", () => {
-  it("não sobrescreve a caixa quando a URL já tem o que foi digitado (espaço final preservado)", () => {
-    assert.equal(caixaPrecisaDeSincronizar("ab", "ab "), false);
-    assert.equal(caixaPrecisaDeSincronizar("ab", " ab"), false);
-    assert.equal(caixaPrecisaDeSincronizar("", ""), false);
-  });
-  it("sincroniza quando a mudança veio de fora", () => {
-    assert.equal(caixaPrecisaDeSincronizar("novo", "ab"), true);
-    assert.equal(caixaPrecisaDeSincronizar("", "ab"), true);
   });
 });
 
@@ -97,6 +111,13 @@ describe("descreverErro", () => {
 });
 
 describe("formatação", () => {
+  it("distingue histórico em dia, na fila, esgotado e pendente sem pedido", () => {
+    assert.equal(situacaoHistorico(false, null), "Em dia");
+    assert.equal(situacaoHistorico(true, "pendente"), "Na fila");
+    assert.equal(situacaoHistorico(true, "esgotada"), "Tentativas esgotadas");
+    assert.equal(situacaoHistorico(true, null), "Pendente, sem pedido na fila");
+    assert.equal(situacaoHistorico(true, undefined), "Pendente, sem pedido na fila");
+  });
   it("previsão de entrega nunca volta um dia", () => {
     assert.equal(formatarData("2026-12-07"), "07/12/2026");
     assert.equal(formatarData(null), "—");
@@ -104,6 +125,25 @@ describe("formatação", () => {
   it("status desconhecido sai literal e vai depois dos conhecidos", () => {
     assert.equal(rotuloStatus("entregue"), "Entregue");
     assert.equal(rotuloStatus("retida_fiscalizacao"), "retida_fiscalizacao");
+    assert.equal(rotuloStatus(" entregue "), " entregue ");
+    assert.equal(rotuloStatus("constructor"), "constructor");
     assert.deepEqual(ordenarStatus([{ status: "zzz" }, { status: "entregue" }, { status: "coletada" }]).map((s) => s.status), ["coletada", "entregue", "zzz"]);
+  });
+});
+
+describe("eixo de contagens do painel", () => {
+  it("deixa uma divisão acima da marca que cobre o pico", () => {
+    assert.deepEqual(escalaDeContagens(443), { topo: 600, marcas: [600, 450, 300, 150, 0] });
+    assert.deepEqual(escalaDeContagens(450), { topo: 600, marcas: [600, 450, 300, 150, 0] });
+  });
+
+  it("mantém o passo em picos próximos e adapta a escala a ordens de grandeza diferentes", () => {
+    assert.deepEqual(escalaDeContagens(500), { topo: 750, marcas: [750, 600, 450, 300, 150, 0] });
+    assert.deepEqual(escalaDeContagens(1_800), { topo: 2_500, marcas: [2_500, 2_000, 1_500, 1_000, 500, 0] });
+  });
+
+  it("mantém contagens inteiras quando há poucos registros", () => {
+    assert.deepEqual(escalaDeContagens(0), { topo: 1, marcas: [1, 0] });
+    assert.deepEqual(escalaDeContagens(1), { topo: 2, marcas: [2, 1, 0] });
   });
 });

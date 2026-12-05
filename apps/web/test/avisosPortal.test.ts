@@ -1,7 +1,8 @@
 /** Regra de exibição da faixa de aviso do portal (domínio, sem React). */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { faixasDoPortal, type AvisoPortal } from "../src/dominio/avisosPortal.ts";
+import type { AvisoPortalApi, RotaSaudeApi } from "@rotacerta/contratos/api";
+import { avisosDaSincronizacao, faixasDoPortal, type AvisoPortal } from "../src/dominio/avisosPortal.ts";
 
 const hora = (iso: string) => (iso === "2026-12-05T12:12:00.000Z" ? "09:12" : `H(${iso})`);
 const mudanca: AvisoPortal = { id: 1, tipo: "mudanca_no_portal", rota: "lista", evidencia: "campo ultima_ocorrencia ausente", desde: "2026-12-05T12:12:00.000Z" };
@@ -119,5 +120,54 @@ describe("falhas técnicas de rota", () => {
 
   it("some quando a API deixa de enviar o aviso (rota voltou a ok)", () => {
     assert.deepEqual(faixasDoPortal([], hora2), []);
+  });
+});
+
+describe("avisos dos tooltips de sincronização", () => {
+  const desde = "2026-12-05T12:12:00.000Z";
+  const rota = (nome: string, estado: string, erro: string | null): RotaSaudeApi => ({
+    rota: nome, estado, desde, ultimo_sucesso_em: null, ultima_falha_em: desde,
+    falhas_consecutivas: estado === "falhando" ? 1 : 0, ultimo_erro: erro, latencia_ms: null,
+  });
+  const aviso = (nome: string | null, tipo: string, status: number | null, erro: string | null): AvisoPortalApi => ({
+    id: 1, rota: nome, tipo, status, codigo: null, evidencia: null, desde, ultimo_em: desde,
+    ultimo_sucesso_em: null, ultimo_erro: erro, falhas_consecutivas: null,
+  });
+
+  it("mostra o 500 ativo da lista e mantém falhas de histórico restritas à entrega", () => {
+    assert.deepEqual(avisosDaSincronizacao({
+      rotas: [rota("lista", "falhando", "500 erro_interno"), rota("detalhe", "falhando", "HTTP 503"), rota("painel", "falhando", "500")],
+      avisos_portal: [],
+    }), {
+      lista: ["Falha na consulta da lista do portal (HTTP 500)"],
+      entrega: ["Falha na consulta da lista do portal (HTTP 500)", "Falha na consulta dos históricos no portal (HTTP 503)"],
+    });
+  });
+
+  it("prioriza mudança confirmada pelo detector e evita duplicar o aviso da rota", () => {
+    assert.deepEqual(avisosDaSincronizacao({
+      rotas: [rota("lista", "falhando", "404"), rota("detalhe", "ok", null)],
+      avisos_portal: [aviso("lista", "falha_tecnica", null, "404"), aviso("lista", "mudanca_no_portal", 404, null)],
+    }), {
+      lista: ["Possível mudança na API da lista do portal (HTTP 404)"],
+      entrega: ["Possível mudança na API da lista do portal (HTTP 404)"],
+    });
+  });
+
+  it("não conserva erros já recuperados ou de serviços que não afetam esses dados", () => {
+    assert.deepEqual(avisosDaSincronizacao({
+      rotas: [rota("lista", "ok", "500"), rota("painel", "falhando", "500"), rota("conta", "falhando", "500")],
+      avisos_portal: [aviso("painel", "mudanca_no_portal", 404, null), aviso("lista", "portal_descontinuacao", null, null)],
+    }), { lista: [], entrega: [] });
+  });
+
+  it("aceita o aviso persistente mesmo sem o registro da rota e aceita mudança sem rota identificada", () => {
+    assert.deepEqual(avisosDaSincronizacao({
+      rotas: [],
+      avisos_portal: [aviso(null, "mudanca_no_portal", null, null), aviso("detalhe", "falha_tecnica", null, null)],
+    }), {
+      lista: ["Possível mudança na API do portal"],
+      entrega: ["Possível mudança na API do portal", "Falha na consulta dos históricos no portal"],
+    });
   });
 });

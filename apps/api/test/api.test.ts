@@ -91,6 +91,41 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
       }
     });
 
+    it("combina UF, recorte, busca e corte inclusivo no horário de Brasília", async () => {
+      const codigo = "RCFILTROURLSP";
+      await sql`insert into entregas (codigo_rastreio, destinatario_uf, status, atualizado_em, bruto, hash_lista)
+        values (${codigo}, 'SP', 'coletada', '2026-12-05T12:30:00Z', '{}', 'fixture')`;
+      try {
+        const q = new URLSearchParams({ recorte: "em_transito", uf_destino: "SP", busca: codigo, atualizado_desde: "2026-12-05T09:30" });
+        const { status, corpo } = await get(`/api/entregas?${q}`);
+        assert.equal(status, 200, JSON.stringify(corpo));
+        assert.equal(corpo.total, 1);
+        assert.equal(corpo.itens[0].codigo_rastreio, codigo);
+        q.set("atualizado_desde", "2026-12-05T09:31");
+        assert.equal((await get(`/api/entregas?${q}`)).corpo.total, 0);
+        q.set("atualizado_desde", "2026-12-05T09:30");
+        q.set("uf_destino", "RJ");
+        assert.equal((await get(`/api/entregas?${q}`)).corpo.total, 0);
+        q.set("uf_destino", "ZZ");
+        assert.equal((await get(`/api/entregas?${q}`)).status, 400);
+      } finally {
+        await sql`delete from entregas where codigo_rastreio = ${codigo}`;
+      }
+    });
+
+    it("os recortes da lista usam as mesmas contagens do painel", async () => {
+      const painel = (await get("/api/painel")).corpo;
+      for (const [recorte, total] of [
+        ["em_transito", painel.indicadores.em_transito],
+        ["atrasadas", painel.indicadores.atrasadas],
+        ["entregues_hoje", painel.por_dia.at(-1).entregues],
+      ]) {
+        const resultado = await get(`/api/entregas?recorte=${recorte}`);
+        assert.equal(resultado.status, 200, JSON.stringify(resultado.corpo));
+        assert.equal(resultado.corpo.total, total, recorte);
+      }
+    });
+
     it("página além do fim devolve lista vazia, mantendo o total", async () => {
       const r = await get("/api/entregas?pagina=9999");
       assert.equal(r.status, 200);
@@ -136,6 +171,18 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
       const retida = await get("/api/entregas?status=retida_fiscalizacao");
       assert.equal(retida.corpo.total, 2);
       assert.equal(retida.corpo.itens[0].status, "retida_fiscalizacao");
+      const codigo = retida.corpo.itens[0].codigo_rastreio;
+      const literal = " retida_fiscalizacao ";
+      await sql`update entregas set status = ${literal} where codigo_rastreio = ${codigo}`;
+      try {
+        const comEspacos = await get(`/api/entregas?${new URLSearchParams({ status: literal })}`);
+        assert.equal(comEspacos.status, 200);
+        assert.equal(comEspacos.corpo.total, 1);
+        assert.equal(comEspacos.corpo.itens[0].codigo_rastreio, codigo);
+        assert.equal(comEspacos.corpo.itens[0].status, literal);
+      } finally {
+        await sql`update entregas set status = ${retida.corpo.itens[0].status} where codigo_rastreio = ${codigo}`;
+      }
       const nenhum = await get("/api/entregas?status=nao_existe");
       assert.equal(nenhum.corpo.total, 0);
       assert.equal(nenhum.corpo.total_paginas, 0);
@@ -164,11 +211,18 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
       assert.ok((await contar("true")) > 0);
     });
 
-    it("itens trazem os avisos e a última ocorrência", async () => {
+    it("itens trazem os avisos, a última ocorrência e o estado da fila", async () => {
       const { corpo } = await get("/api/entregas?por_pagina=100&incluir_ausentes=true&ordenar=-criado_em");
       const pendente = corpo.itens.find((i: Corpo) => i.codigo_rastreio === casos.historico_pendente[0]);
       assert.equal(pendente.historico_pendente, true);
+      assert.equal(pendente.estado_fila_historico, "pendente");
       assert.ok(pendente.ultima_ocorrencia.tipo);
+      const semPedido = corpo.itens.find((i: Corpo) => i.codigo_rastreio === casos.historico_pendente[3]);
+      assert.equal(semPedido.historico_pendente, true);
+      assert.equal(semPedido.estado_fila_historico, null);
+      const [esgotada] = await sql<{ codigo_rastreio: string }[]>`select codigo_rastreio from fila_detalhes where estado = 'esgotada' limit 1`;
+      const filtrada = await get(`/api/entregas?busca=${encodeURIComponent(esgotada!.codigo_rastreio)}`);
+      assert.equal(filtrada.corpo.itens[0].estado_fila_historico, "esgotada");
       const formato = corpo.itens.find((i: Corpo) => i.codigo_rastreio === casos.formato_inesperado[1]);
       assert.equal(formato.formato_inesperado, true);
       assert.equal(formato.atualizado_em, null);

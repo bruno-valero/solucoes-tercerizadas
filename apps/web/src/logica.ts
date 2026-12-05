@@ -3,6 +3,8 @@
  * destaque de linhas que mudaram, sincronização da caixa de busca, repetição do pedido de
  * atualização e texto de erro/espera.
  */
+import type { EntregaDetalheApi, OcorrenciaApi } from "@rotacerta/contratos/api";
+import { formatarHoraSegundos } from "./formato.ts";
 
 // ---------------------------------------------------------------------------
 // Destaque de linhas que mudaram
@@ -40,16 +42,6 @@ export const destaquesAtivos = (prazos: ReadonlyMap<string, number>, agora: numb
   new Set([...prazos].filter(([, prazo]) => prazo > agora).map(([codigo]) => codigo));
 
 // ---------------------------------------------------------------------------
-// Caixa de busca
-// ---------------------------------------------------------------------------
-
-/**
- * A caixa só se alinha à URL quando a mudança veio de fora (voltar no histórico, link). Se a URL
- * já tem o que a pessoa digitou (sem os espaços das pontas), mexer na caixa engoliria o espaço final.
- */
-export const caixaPrecisaDeSincronizar = (buscaNaUrl: string, textoDaCaixa: string): boolean => buscaNaUrl !== textoDaCaixa.trim();
-
-// ---------------------------------------------------------------------------
 // Pedido de atualização ao abrir uma entrega com histórico pendente
 // ---------------------------------------------------------------------------
 
@@ -78,6 +70,14 @@ export interface FilaDaEntrega {
   proxima_tentativa_em: string;
 }
 
+/** Um histórico pendente pode ainda estar sem pedido na fila. */
+export function situacaoHistorico(pendente: boolean, fila: FilaDaEntrega["estado"] | null | undefined): string {
+  if (!pendente) return "Em dia";
+  if (fila === "pendente") return "Na fila";
+  if (fila === "esgotada") return "Tentativas esgotadas";
+  return "Pendente, sem pedido na fila";
+}
+
 /**
  * Se o portal falhou para esta entrega, o atraso não é do coletor: ele respeita o backoff.
  * Devolve o motivo da espera ("nova tentativa às HH:MM:SS") ou `null` quando não há falha a explicar.
@@ -89,6 +89,54 @@ export function explicarEspera(fila: FilaDaEntrega | null, agora: number, format
   }
   if (Date.parse(fila.proxima_tentativa_em) <= agora) return null;
   return `Nova tentativa às ${formatarHora(fila.proxima_tentativa_em)} (o portal falhou para esta entrega).`;
+}
+
+export function mesmaOcorrencia(a: OcorrenciaApi | undefined, b: OcorrenciaApi | null): boolean {
+  return !!a && !!b && a.tipo === b.tipo && a.ocorrido_em === b.ocorrido_em && a.descricao === b.descricao && a.local === b.local;
+}
+
+export interface ContextoDoHistorico {
+  agora: number;
+  demorou: boolean;
+  pedidoFalhou: boolean;
+  modo: string | null | undefined;
+}
+
+/** Distingue a disponibilidade do histórico do andamento do pedido que o atualiza. */
+export function estadoDoHistorico(entrega: Pick<EntregaDetalheApi, "historico_pendente" | "ausente_no_portal" |
+  "historico_ate" | "atualizado_em" | "ultima_ocorrencia" | "ocorrencias" | "fila">, contexto: ContextoDoHistorico) {
+  if (entrega.ausente_no_portal) return {
+    rotulo: "Histórico preservado", tom: "neutro",
+    explicacao: "Esta entrega está ausente no portal. A linha do tempo mostra os eventos já guardados na base.",
+  };
+  if (!entrega.historico_pendente) return {
+    rotulo: "Histórico em dia", tom: "ok",
+    explicacao: "O histórico guardado acompanha a última atualização que o portal informou para esta entrega.",
+  };
+  const espera = explicarEspera(entrega.fila, contexto.agora, formatarHoraSegundos);
+  if (entrega.fila?.estado === "esgotada") return {
+    rotulo: "Tentativas esgotadas", tom: "erro",
+    explicacao: espera ?? "O pedido de atualização chegou ao limite de tentativas. O histórico disponível segue abaixo.",
+  };
+  if (entrega.historico_ate && entrega.historico_ate === entrega.atualizado_em && entrega.ultima_ocorrencia &&
+      !mesmaOcorrencia(entrega.ocorrencias.at(-1), entrega.ultima_ocorrencia)) return {
+    rotulo: "Histórico divergente", tom: "alerta",
+    explicacao: "O último evento do histórico recebido difere do resumo informado pelo portal. Os eventos disponíveis estão abaixo.",
+  };
+  if (contexto.pedidoFalhou) return {
+    rotulo: "Falha ao pedir atualização", tom: "erro",
+    explicacao: "A API local não confirmou o pedido de atualização. Os eventos já guardados continuam disponíveis.",
+  };
+  if (espera) return { rotulo: "Aguardando nova tentativa", tom: "alerta", explicacao: espera };
+  if (contexto.modo === "espera" || contexto.modo === "parado") return {
+    rotulo: contexto.modo === "espera" ? "Coletor em espera" : "Coletor parado",
+    tom: "alerta", explicacao: "O estado do coletor está disponível na página Sincronização.",
+  };
+  if (contexto.demorou) return {
+    rotulo: entrega.fila ? "Aguardando coletor" : "Atualização pendente", tom: "alerta",
+    explicacao: entrega.fila ? "O pedido ainda está na fila de históricos." : "A base aguarda uma atualização e a fila ainda não confirmou um pedido ativo.",
+  };
+  return { rotulo: "Buscando histórico…", tom: "info", explicacao: "A atualização foi solicitada. Os eventos aparecem aqui assim que o coletor os grava." };
 }
 
 // ---------------------------------------------------------------------------

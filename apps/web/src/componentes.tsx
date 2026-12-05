@@ -1,5 +1,68 @@
 /** Peças visuais pequenas, usadas em mais de uma página. */
 import { rotuloStatus, statusConhecido } from "./formato.ts";
+import type { FiltrosLista } from "./api.ts";
+import { abrirLista, hrefDaLista, hrefDoDetalhe, navegar, type CaminhoDaLista } from "./navegacao.ts";
+
+export function LinkRastreio({ codigo, caminho }: { codigo: string; caminho?: CaminhoDaLista }) {
+  const href = hrefDoDetalhe(codigo, caminho);
+  return (
+    <a
+      className="codigo codigo-link"
+      href={href}
+      onClick={(evento) => {
+        evento.stopPropagation();
+        if (evento.ctrlKey || evento.metaKey || evento.altKey || evento.shiftKey) return;
+        evento.preventDefault();
+        navegar(href);
+      }}
+    >
+      {codigo}
+    </a>
+  );
+}
+
+export function LinkDaLista({ filtros = {}, caminho, children }: {
+  filtros?: Partial<FiltrosLista>;
+  caminho?: CaminhoDaLista;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      href={hrefDaLista(filtros, caminho)}
+      onClick={(evento) => {
+        if (evento.ctrlKey || evento.metaKey || evento.altKey || evento.shiftKey) return;
+        evento.preventDefault();
+        abrirLista(filtros, caminho);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+export function LinhaComDetalhe({ codigo, caminho, classe, children }: {
+  codigo: string;
+  caminho?: CaminhoDaLista;
+  classe?: string;
+  children: React.ReactNode;
+}) {
+  const abrir = () => navegar(hrefDoDetalhe(codigo, caminho));
+  return (
+    <tr
+      className={classe ? `linha-clicavel ${classe}` : "linha-clicavel"}
+      onClick={(evento) => {
+        if (evento.target instanceof Element && evento.target.closest("a, button, [role=tooltip]")) return;
+        abrir();
+      }}
+      onKeyDown={(evento) => {
+        if (evento.key === "Enter" && evento.target === evento.currentTarget) abrir();
+      }}
+      tabIndex={0}
+    >
+      {children}
+    </tr>
+  );
+}
 
 /** Selo do status: rótulo amigável; status desconhecido aparece literal, com destaque discreto. */
 export function SeloStatus({ status }: { status: string | null }) {

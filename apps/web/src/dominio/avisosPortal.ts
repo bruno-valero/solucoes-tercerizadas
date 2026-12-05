@@ -14,6 +14,8 @@
  *   ou a rota volta a `ok`, e a faixa some.
  */
 
+import type { SincronizacaoApi } from "@rotacerta/contratos/api";
+
 /** O que a interface precisa saber de um aviso do portal (estrutural: não depende do formato do HTTP). */
 export interface AvisoPortal {
   id: number;
@@ -140,4 +142,77 @@ export function faixasDoPortal(avisos: readonly AvisoPortal[], formatarHora: Hor
   }
 
   return faixas.sort((x, y) => Number(y.gravidade === "erro") - Number(x.gravidade === "erro"));
+}
+
+/** Avisos compactos para dados que dependem da lista e, no detalhe, dos históricos. */
+export function avisosDaSincronizacao(dados: Pick<SincronizacaoApi, "avisos_portal" | "rotas"> | undefined) {
+  const avisos = dados?.avisos_portal ?? [];
+  function avisoDaRota(rota: "lista" | "detalhe", nome: string): string | null {
+    const mudanca = avisos.find((aviso) => aviso.tipo === "mudanca_no_portal" && aviso.rota === rota);
+    if (mudanca) {
+      return `Possível mudança na API ${nome}${mudanca.status ? ` (HTTP ${mudanca.status})` : ""}`;
+    }
+
+    const saude = dados?.rotas.find((r) => r.rota === rota && r.estado === "falhando");
+    const falha = avisos.find((aviso) => aviso.tipo === "falha_tecnica" && aviso.rota === rota);
+    if (!saude && !falha) return null;
+    // O coletor registra "500 ..." ou "503 em HTML"; aceitamos também "HTTP 500".
+    const erro = saude?.ultimo_erro ?? falha?.ultimo_erro;
+    const status = falha?.status ?? erro?.match(/^(?:HTTP\s+)?([45]\d{2})\b/i)?.[1];
+    return `Falha na consulta ${nome}${status ? ` (HTTP ${status})` : ""}`;
+  }
+
+  const mudancaGeral = avisos.some((aviso) => aviso.tipo === "mudanca_no_portal" && aviso.rota === null)
+    ? "Possível mudança na API do portal"
+    : null;
+  const lista = [mudancaGeral, avisoDaRota("lista", "da lista do portal")].filter((aviso) => aviso !== null);
+  const historico = avisoDaRota("detalhe", "dos históricos no portal");
+  return { lista, entrega: historico ? [...lista, historico] : lista };
+}
+
+// Janela visual de recência. A cadência real do coletor pode ser configurada.
+const JANELA_DE_RECENCIA_MS = 120_000;
+
+export function frescorDaLista(
+  dados: SincronizacaoApi | undefined,
+  agora: number,
+  consultaFalhou: boolean,
+  listaAfetada: boolean,
+): "verificando" | "desconhecido" | "carga" | "atrasado" | "sem-consulta-recente" | "consultado" {
+  if (!dados) return consultaFalhou ? "desconhecido" : "verificando";
+  const { coletor, carga, incremental } = dados;
+  if (listaAfetada || coletor.modo === "espera" || coletor.modo === "parado") return "atrasado";
+  if (consultaFalhou || !coletor.modo) return "desconhecido";
+  if (!carga.concluida) return "carga";
+  if (coletor.modo !== "operando" || !incremental.ultimo_ciclo_em) return "desconhecido";
+  return agora - Date.parse(incremental.ultimo_ciclo_em) > JANELA_DE_RECENCIA_MS ? "sem-consulta-recente" : "consultado";
+}
+
+/** Aviso curto do cabeçalho, inclusive antes de uma falha se tornar persistente. */
+export function avisoGlobalDaSincronizacao(dados: SincronizacaoApi, agora: number, consultaFalhou: boolean) {
+  const avisos = avisosDaSincronizacao(dados);
+  const frescor = frescorDaLista(dados, agora, consultaFalhou, avisos.lista.length > 0);
+  if (frescor === "atrasado") return {
+    rotulo: "Dados podem estar desatualizados",
+    explicacao: avisos.lista.join(". ") || dados.coletor.motivo_modo || "O coletor está em espera ou parou. Veja o estado atual em Sincronização.",
+  };
+  if (frescor === "desconhecido") return {
+    rotulo: "Atualização não confirmada",
+    explicacao: "Ainda não foi possível confirmar uma consulta recente ao portal. Veja o estado do coletor em Sincronização.",
+  };
+  if (frescor === "sem-consulta-recente") return {
+    rotulo: "Sem consulta recente",
+    explicacao: "O último ciclo incremental registrado foi há mais de dois minutos. A base pode ainda não refletir mudanças recentes.",
+  };
+  const historicosAfetados = avisos.entrega.find((aviso) => !avisos.lista.includes(aviso));
+  if (historicosAfetados) return { rotulo: "Históricos podem estar desatualizados", explicacao: historicosAfetados };
+  if (dados.rotas.some(({ estado }) => estado === "limitada")) return {
+    rotulo: "Consultas limitadas pelo portal",
+    explicacao: "O portal respondeu com HTTP 429 em uma das rotas. O coletor aguarda antes de voltar a consultá-la.",
+  };
+  if (dados.rotas.some(({ estado }) => estado === "falhando" || estado === "lenta")) return {
+    rotulo: "Instabilidade no portal",
+    explicacao: "Há uma rota do portal lenta ou falhando. A página Sincronização mostra qual rota foi afetada.",
+  };
+  return null;
 }

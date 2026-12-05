@@ -8,9 +8,11 @@ import {
   PedidoAtualizacaoApi,
   StatusApi,
   type AlertaApi,
+  type EntregaItem,
   type OcorrenciaApi,
 } from "@rotacerta/contratos";
 import type { FastifyPluginAsync } from "fastify";
+import { FUSO_ENTREGAS, STATUS_ABERTOS, STATUS_TRANSITO_LOCAL } from "../criteriosEntregas.ts";
 import { ErroHttp, validar } from "../erros.ts";
 import { iso, isoOuNulo, numeroOuNulo, textoOuNulo } from "../conversoes.ts";
 import { detalhesSeguros } from "../seguranca.ts";
@@ -71,6 +73,8 @@ type LinhaItem = {
   ausente_no_portal: boolean;
 };
 
+type LinhaDaLista = LinhaItem & { estado_fila_historico: EntregaItem["estado_fila_historico"] };
+
 function montarItem(l: LinhaItem) {
   return {
     codigo_rastreio: l.codigo_rastreio,
@@ -100,9 +104,18 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
       }
       const p = analise.data;
 
+      const hoje = sql`date_trunc('day', now() at time zone ${FUSO_ENTREGAS})`;
+      const recortes = {
+        em_transito: () => sql`and status = any(${sql.array(STATUS_TRANSITO_LOCAL)})`,
+        atrasadas: () => sql`and status = any(${sql.array(STATUS_ABERTOS)}) and previsao_entrega < ${hoje}::date`,
+        entregues_hoje: () => sql`and entregue_em between (${hoje} at time zone ${FUSO_ENTREGAS}) and now()`,
+      };
       const filtros = [
         p.incluir_ausentes ? sql`` : sql`and not ausente_no_portal`,
         p.status ? sql`and status = ${p.status}` : sql``,
+        p.recorte ? recortes[p.recorte]() : sql``,
+        p.uf_destino ? sql`and destinatario_uf = ${p.uf_destino}` : sql``,
+        p.atualizado_desde ? sql`and atualizado_em >= (${p.atualizado_desde}::text::timestamp at time zone ${FUSO_ENTREGAS})` : sql``,
         p.busca
           ? (() => {
               const padrao = `%${escaparLike(p.busca)}%`;
@@ -118,7 +131,9 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
       // Lista, total e marca na MESMA fotografia do banco: sem isso, uma gravação do coletor entre
       // as consultas faria `total` e `itens` discordarem, e `atualizado_ate` não corresponderia à lista.
       const [linhas, [contagem], [marca]] = await sql.begin("isolation level repeatable read read only", async (tx) => [
-        await tx<LinhaItem[]>`select ${tx.unsafe(COLUNAS_ITEM)} from entregas ${onde}
+        await tx<LinhaDaLista[]>`select ${tx.unsafe(COLUNAS_ITEM)},
+          (select f.estado from fila_detalhes f where f.codigo_rastreio = entregas.codigo_rastreio) as estado_fila_historico
+          from entregas ${onde}
           order by ${ordem} limit ${p.por_pagina} offset ${deslocamento}`,
         await tx<{ total: number }[]>`select count(*)::bigint as total from entregas ${onde}`,
         await tx<{ marca: Date | null }[]>`select max(sincronizado_em) as marca from entregas`,
@@ -126,7 +141,7 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
       const total = contagem?.total ?? 0;
 
       return validar(ListaEntregasApi, {
-        itens: linhas.map(montarItem),
+        itens: linhas.map((linha) => ({ ...montarItem(linha), estado_fila_historico: linha.estado_fila_historico })),
         pagina: p.pagina,
         por_pagina: p.por_pagina,
         total,

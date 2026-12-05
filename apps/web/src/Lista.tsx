@@ -3,17 +3,15 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { EntregaItem } from "@rotacerta/contratos/api";
 import { ErroDaApi, listarEntregas, type FiltrosLista } from "./api.ts";
-import { Aviso, Carregando, SeloStatus } from "./componentes.tsx";
-import { INTERVALO_MS, useAgora, useStatus } from "./consultas.ts";
-import { formatarData, formatarDataHora, formatarInteiro, haQuanto, ordenarStatus, rotuloStatus } from "./formato.ts";
-import { caixaPrecisaDeSincronizar, codigosQueMudaram, descreverErro, destaquesAtivos, registrarDestaques } from "./logica.ts";
-import { filtrosDe, hrefDaLista, hrefDoDetalhe, navegar, useHref } from "./navegacao.ts";
-
-const ORDENACOES: { valor: FiltrosLista["ordenar"]; rotulo: string }[] = [
-  { valor: "-criado_em", rotulo: "Mais recentes (registro)" },
-  { valor: "-atualizado_em", rotulo: "Atualizadas há pouco" },
-  { valor: "atualizado_em", rotulo: "Atualizadas há mais tempo" },
-];
+import { Aviso, Carregando, LinhaComDetalhe, LinkRastreio, SeloStatus } from "./componentes.tsx";
+import { INTERVALO_MS, useAgora, useSincronizacao, useStatus } from "./consultas.ts";
+import { avisosDaSincronizacao } from "./dominio/avisosPortal.ts";
+import { formatarData, formatarDataHora, formatarInteiro, haQuanto } from "./formato.ts";
+import { codigosQueMudaram, descreverErro, destaquesAtivos, registrarDestaques } from "./logica.ts";
+import { CAMINHO_OCORRENCIAS, useFiltrosDaLista, type CaminhoDaLista } from "./navegacao.ts";
+import { FiltrosDasEntregas } from "./apresentacao/FiltrosDasEntregas.tsx";
+import { SincronizacaoDaEntrega } from "./apresentacao/SincronizacaoDaEntrega.tsx";
+import { Tooltip } from "./apresentacao/Tooltip.tsx";
 
 /**
  * Linhas que mudaram entre uma atualização automática e a anterior (mesma consulta): as que
@@ -39,30 +37,15 @@ function useLinhasQueMudaram(itens: EntregaItem[] | undefined, chaveConsulta: st
   return destaquesAtivos(prazos, Date.now());
 }
 
-export function Lista() {
-  const href = useHref();
-  const filtros = filtrosDe(href);
+export function Lista({ caminho }: { caminho: CaminhoDaLista }) {
+  const ocorrencias = caminho === CAMINHO_OCORRENCIAS;
+  const { filtros, definir } = useFiltrosDaLista(caminho);
   const agora = useAgora();
-
-  // A caixa de busca tem estado próprio para digitar sem a URL (e a consulta) mudarem a cada tecla.
-  const [textoBusca, setTextoBusca] = useState(filtros.busca);
-  const filtrosAtuais = useRef(filtros);
-  filtrosAtuais.current = filtros;
-  // URL -> caixa só quando a mudança veio de fora; senão o espaço final digitado seria engolido.
-  useEffect(() => {
-    if (caixaPrecisaDeSincronizar(filtros.busca, textoBusca)) setTextoBusca(filtros.busca);
-  }, [filtros.busca]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Caixa -> URL com atraso, lendo os filtros DE AGORA (não os de quando a tecla foi apertada).
-  useEffect(() => {
-    const id = setTimeout(() => {
-      const atuais = filtrosAtuais.current;
-      const nova = textoBusca.trim();
-      if (nova !== atuais.busca) navegar(hrefDaLista({ ...atuais, busca: nova, pagina: 1 }), true);
-    }, 350);
-    return () => clearTimeout(id);
-  }, [textoBusca]);
+  const sincronizacao = useSincronizacao();
+  const avisos = avisosDaSincronizacao(sincronizacao.data).entrega;
 
   const chave = JSON.stringify(filtros);
+  const filtrada = Boolean(filtros.busca || filtros.uf || filtros.desde || (!ocorrencias && (filtros.status || filtros.recorte)));
   const consulta = useQuery({
     queryKey: ["entregas", filtros],
     queryFn: () => listarEntregas(filtros),
@@ -71,64 +54,66 @@ export function Lista() {
   });
   const status = useStatus(filtros.ausentes);
   const dados = consulta.data;
+  const totalPaginas = dados?.total_paginas ?? 0;
   const mudaram = useLinhasQueMudaram(dados?.itens, chave, consulta.isPlaceholderData);
 
   // Se a lista encolheu e a página pedida deixou de existir, volta para a última.
   useEffect(() => {
-    if (dados && dados.total_paginas > 0 && filtros.pagina > dados.total_paginas) {
-      navegar(hrefDaLista({ ...filtros, pagina: dados.total_paginas }), true);
+    if (!consulta.isPlaceholderData && totalPaginas > 0 && filtros.pagina > totalPaginas) {
+      definir({ ...filtros, pagina: totalPaginas }, true);
     }
-  }, [dados?.total_paginas]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [consulta.isPlaceholderData, totalPaginas, filtros, definir]);
 
-  const mudar = (parcial: Partial<FiltrosLista>) => navegar(hrefDaLista({ ...filtros, pagina: 1, ...parcial }));
+  const mudar = (parcial: Partial<FiltrosLista>) => definir({ ...filtros, pagina: 1, ...parcial });
+  let mensagemVazia = "Nenhuma entrega encontrada com esses filtros.";
+  if (ocorrencias) {
+    mensagemVazia = filtrada ? "Nenhuma entrega com ocorrência encontrada com esses filtros." : "Nenhuma entrega com ocorrência.";
+  } else if (dados?.total === 0 && !filtrada) {
+    mensagemVazia = "Nenhuma entrega no banco ainda. O coletor ainda não gravou nada; veja a página Sincronização.";
+  }
 
   return (
     <section>
-      <div className="barra-ferramentas">
-        <label className="campo">
-          <span>Status</span>
-          <select value={filtros.status} onChange={(e) => mudar({ status: e.target.value })}>
-            <option value="">Todos ({formatarInteiro(status.data?.total)})</option>
-            {ordenarStatus(status.data?.itens ?? []).map((s) => (
-              <option key={s.status} value={s.status}>
-                {rotuloStatus(s.status)} ({formatarInteiro(s.total)})
-              </option>
-            ))}
-            {/* Mantém a opção escolhida visível mesmo que o status tenha sumido do banco. */}
-            {filtros.status && !status.data?.itens.some((s) => s.status === filtros.status) && (
-              <option value={filtros.status}>{rotuloStatus(filtros.status)} (0)</option>
-            )}
-          </select>
-        </label>
-        <label className="campo campo-busca">
-          <span>Busca</span>
-          <input
-            type="search"
-            placeholder="Código, nota fiscal, pedido ou destinatário"
-            value={textoBusca}
-            onChange={(e) => setTextoBusca(e.target.value)}
+      <header className="entregas-cabecalho">
+        <h1>{ocorrencias ? "Entregas com ocorrência" : "Entregas"}</h1>
+        <div className="entregas-ausentes">
+          <div>
+            <div className="entregas-ausentes-titulo">
+              <strong id="entregas-ausentes-rotulo">Incluir ausentes no portal{status.data ? ` (${formatarInteiro(status.data.ausentes)})` : ""}</strong>
+              <Tooltip
+                classe="entregas-ausentes-icone-ajuda"
+                rotulo="O que significa uma entrega ausente no portal?"
+                seletorHover=".entregas-ausentes"
+                alinhamento="fim"
+                conteudo={(
+                  <>
+                    <span>Uma entrega ausente já foi sincronizada. Depois, ela deixou de aparecer na lista completa do portal, e o portal informou que não encontrou a entrega ao consultar seu código.</span>
+                    <span className="tooltip-secundario">Ao ligar esta opção, você inclui essas entregas na lista para consultar os dados e o histórico já salvos.</span>
+                  </>
+                )}
+              >
+                <span aria-hidden="true">?</span>
+              </Tooltip>
+            </div>
+            <span id="entregas-ausentes-ajuda">Entregas na base que o portal deixou de listar.</span>
+          </div>
+          <button
+            type="button"
+            className="entregas-ausentes-controle"
+            role="switch"
+            aria-labelledby="entregas-ausentes-rotulo"
+            aria-describedby="entregas-ausentes-ajuda"
+            aria-checked={filtros.ausentes}
+            onClick={() => mudar({ ausentes: !filtros.ausentes })}
           />
-        </label>
-        <label className="campo">
-          <span>Ordenar por</span>
-          <select value={filtros.ordenar} onChange={(e) => mudar({ ordenar: e.target.value as FiltrosLista["ordenar"] })}>
-            {ORDENACOES.map((o) => (
-              <option key={o.valor} value={o.valor}>
-                {o.rotulo}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="campo campo-marcar">
-          <input type="checkbox" checked={filtros.ausentes} onChange={(e) => mudar({ ausentes: e.target.checked })} />
-          <span>Mostrar ausentes no portal{status.data ? ` (${formatarInteiro(status.data.ausentes)})` : ""}</span>
-        </label>
-      </div>
+        </div>
+      </header>
+      <FiltrosDasEntregas caminho={caminho} dados={status.data} />
 
       <div className="linha-info">
         <span>
           {dados ? `${formatarInteiro(dados.total)} entrega${dados.total === 1 ? "" : "s"}` : " "}
-          {filtros.busca || filtros.status ? " com os filtros atuais" : ""}
+          {filtrada ? " com os filtros atuais" : ""}
         </span>
         <span className="discreto" title="Quando o coletor gravou a última alteração no banco">
           {dados ? `Última alteração gravada ${haQuanto(dados.atualizado_ate, agora)}` : ""}
@@ -140,37 +125,7 @@ export function Lista() {
       {consulta.isError && dados && <Aviso tipo="alerta">{mensagemDeErro(consulta.error)} Mostrando os últimos dados recebidos; tentando de novo…</Aviso>}
       {consulta.isPending && <Carregando />}
 
-      {dados && (
-        <div className="tabela-envoltorio">
-          <table className="tabela">
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Nota fiscal</th>
-                <th>Destinatário</th>
-                <th>Origem</th>
-                <th>Status</th>
-                <th>Previsão</th>
-                <th>Atualizado em</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dados.itens.map((e) => (
-                <LinhaEntrega key={e.codigo_rastreio} entrega={e} mudou={mudaram.has(e.codigo_rastreio)} />
-              ))}
-              {dados.itens.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="vazio">
-                    {dados.total === 0 && !filtros.busca && !filtros.status
-                      ? "Nenhuma entrega no banco ainda. O coletor ainda não gravou nada; veja a página Sincronização."
-                      : "Nenhuma entrega encontrada com esses filtros."}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {dados && <TabelaDeEntregas caminho={caminho} itens={dados.itens} mudaram={mudaram} agora={agora} avisos={avisos} mensagemVazia={mensagemVazia} />}
 
       {dados && dados.total_paginas > 1 && (
         <nav className="paginacao" aria-label="Paginação">
@@ -199,26 +154,51 @@ function mensagemDeErro(erro: Error): string {
   return descreverErro(erro instanceof ErroDaApi ? erro.status : undefined, erro.message);
 }
 
-function LinhaEntrega({ entrega: e, mudou }: { entrega: EntregaItem; mudou: boolean }) {
-  const abrir = () => navegar(hrefDoDetalhe(e.codigo_rastreio));
+function TabelaDeEntregas({ caminho, itens, mudaram, agora, avisos, mensagemVazia }: {
+  caminho: CaminhoDaLista;
+  itens: EntregaItem[];
+  mudaram: ReadonlySet<string>;
+  agora: number;
+  avisos: readonly string[];
+  mensagemVazia: string;
+}) {
+  const colunas = ["Código", "Nota fiscal", "Destinatário", "Origem", "Status"];
+  if (caminho === CAMINHO_OCORRENCIAS) colunas.push("Última ocorrência");
+  colunas.push("Previsão", "Última atualização");
+
   return (
-    <tr
-      className={`linha-clicavel${mudou ? " linha-mudou" : ""}${e.ausente_no_portal ? " linha-ausente" : ""}`}
-      onClick={abrir}
-      onKeyDown={(ev) => ev.key === "Enter" && abrir()}
-      tabIndex={0}
-    >
-      <td className="codigo">
-        <a
-          href={hrefDoDetalhe(e.codigo_rastreio)}
-          onClick={(ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            abrir();
-          }}
-        >
-          {e.codigo_rastreio}
-        </a>
+    <div className="tabela-envoltorio">
+      <table className="tabela">
+        <thead>
+          <tr>{colunas.map((coluna) => <th key={coluna} scope="col">{coluna}</th>)}</tr>
+        </thead>
+        <tbody>
+          {itens.map((entrega) => (
+            <LinhaEntrega
+              key={entrega.codigo_rastreio} caminho={caminho} entrega={entrega}
+              mudou={mudaram.has(entrega.codigo_rastreio)} agora={agora} avisos={avisos}
+            />
+          ))}
+          {itens.length === 0 && <tr><td colSpan={colunas.length} className="vazio">{mensagemVazia}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function LinhaEntrega({ caminho, entrega: e, mudou, agora, avisos }: {
+  caminho: CaminhoDaLista;
+  entrega: EntregaItem;
+  mudou: boolean;
+  agora: number;
+  avisos: readonly string[];
+}) {
+  const classe = [mudou && "linha-mudou", e.ausente_no_portal && "linha-ausente"].filter(Boolean).join(" ");
+  const ultima = e.ultima_ocorrencia;
+  return (
+    <LinhaComDetalhe codigo={e.codigo_rastreio} caminho={caminho} classe={classe}>
+      <td>
+        <LinkRastreio codigo={e.codigo_rastreio} caminho={caminho} />
         {e.formato_inesperado && (
           <span className="marca marca-alerta" title="O portal enviou um campo em formato inesperado">
             formato
@@ -244,8 +224,18 @@ function LinhaEntrega({ entrega: e, mudou }: { entrega: EntregaItem; mudou: bool
           </span>
         )}
       </td>
+      {caminho === CAMINHO_OCORRENCIAS && (
+        <td className="celula-ultima-ocorrencia">
+          {ultima ? (
+            <>
+              <div>{ultima.descricao || ultima.tipo || "Ocorrência"}</div>
+              <div className="discreto">{[ultima.ocorrido_em && formatarDataHora(ultima.ocorrido_em), ultima.local].filter(Boolean).join(" · ")}</div>
+            </>
+          ) : <span className="discreto">—</span>}
+        </td>
+      )}
       <td>{formatarData(e.previsao_entrega)}</td>
-      <td>{formatarDataHora(e.atualizado_em)}</td>
-    </tr>
+      <td><SincronizacaoDaEntrega entrega={e} agora={agora} avisos={avisos} /></td>
+    </LinhaComDetalhe>
   );
 }

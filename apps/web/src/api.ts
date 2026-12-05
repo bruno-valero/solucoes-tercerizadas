@@ -3,6 +3,7 @@ import {
   EntregaDetalheApi,
   ErroApiResposta,
   ListaEntregasApi,
+  PainelApi,
   PedidoAtualizacaoApi,
   SincronizacaoApi,
   StatusApi,
@@ -36,6 +37,9 @@ async function pedir<T>(url: string, schema: { parse(dado: unknown): T }, init?:
 export interface FiltrosLista {
   pagina: number;
   status: string;
+  recorte: NonNullable<ParametrosListaApi["recorte"]> | "";
+  uf: string;
+  desde: string;
   busca: string;
   ordenar: NonNullable<ParametrosListaApi["ordenar"]>;
   ausentes: boolean;
@@ -44,6 +48,9 @@ export interface FiltrosLista {
 export const listarEntregas = (f: FiltrosLista) => {
   const q = new URLSearchParams({ pagina: String(f.pagina), por_pagina: "20", ordenar: f.ordenar });
   if (f.status) q.set("status", f.status);
+  if (f.recorte) q.set("recorte", f.recorte);
+  if (f.uf) q.set("uf_destino", f.uf);
+  if (f.desde) q.set("atualizado_desde", f.desde);
   if (f.busca) q.set("busca", f.busca);
   if (f.ausentes) q.set("incluir_ausentes", "true");
   return pedir(`/api/entregas?${q}`, ListaEntregasApi);
@@ -62,3 +69,5 @@ export const pedirAtualizacao = (codigo: string) =>
 export const buscarStatus = (incluirAusentes: boolean) => pedir(`/api/status${incluirAusentes ? "?incluir_ausentes=true" : ""}`, StatusApi);
 
 export const buscarSincronizacao = () => pedir("/api/sincronizacao", SincronizacaoApi);
+
+export const buscarPainel = () => pedir("/api/painel", PainelApi);

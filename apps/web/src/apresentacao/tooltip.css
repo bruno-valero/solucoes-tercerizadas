@@ -1,0 +1,71 @@
+.tooltip {
+  display: block;
+}
+
+.tooltip-posicao:not([hidden]) {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 6;
+  width: max-content;
+  max-width: min(15rem, calc(100vw - 2rem));
+}
+
+.tooltip-conteudo {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.55rem 0.75rem;
+  background: color-mix(in srgb, var(--superficie) 94%, var(--destaque) 6%);
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+  box-shadow: 0 5px 16px #0004;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.tooltip-conteudo strong {
+  font-weight: 600;
+}
+
+.tooltip-linha-tempo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.35rem;
+}
+
+.tooltip-linha-tempo > * {
+  white-space: nowrap;
+}
+
+.tooltip-secundario {
+  color: var(--texto-suave);
+}
+
+.sincronizacao-tooltip-linha {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sincronizacao-tooltip-linha > :last-child {
+  justify-self: end;
+  color: var(--texto-suave);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tooltip-falha,
+.tooltip-falhas {
+  color: var(--erro);
+  font-weight: 500;
+}
+
+.tooltip-falhas {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 0.25rem;
+}

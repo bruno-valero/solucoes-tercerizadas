@@ -1,18 +1,23 @@
 /** Detalhe de uma entrega: dados, avisos e a linha do tempo com o histórico completo. */
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import type { EntregaDetalheApi, OcorrenciaApi } from "@rotacerta/contratos/api";
+import type { AlertaApi } from "@rotacerta/contratos/api";
 import { buscarEntrega, ErroDaApi, pedirAtualizacao } from "./api.ts";
-import { deveSolicitar, descreverErro, explicarEspera, type EstadoPedido } from "./logica.ts";
+import { deveSolicitar, descreverErro, type EstadoPedido } from "./logica.ts";
 import { Aviso, Carregando, SeloStatus } from "./componentes.tsx";
 import { INTERVALO_MS, useAgora, useSincronizacao } from "./consultas.ts";
-import { formatarData, formatarDataHora, formatarDataHoraSegundos, formatarHoraSegundos, formatarInteiro, formatarPeso, formatarReais, haQuanto } from "./formato.ts";
-import { voltar } from "./navegacao.ts";
+import { descreverAlerta } from "./dominio/alertas.ts";
+import { formatarData, formatarDataHora, formatarInteiro, formatarPeso, formatarReais, haQuanto } from "./formato.ts";
+import { HistoricoDaEntrega } from "./apresentacao/HistoricoDaEntrega.tsx";
+import { IconeDoDetalhe, type NomeIconeDoDetalhe } from "./apresentacao/IconeDoDetalhe.tsx";
+import { OrigemDoDado } from "./apresentacao/OrigemDoDado.tsx";
+import { voltar, type CaminhoDaLista } from "./navegacao.ts";
+import "./apresentacao/detalhe.css";
 
 /** Depois deste tempo sem o histórico chegar, a tela explica que o coletor ainda não atendeu. */
 const DEMORA_MS = 30_000;
 
-export function Detalhe({ codigo }: { codigo: string }) {
+export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoDaLista }) {
   const agora = useAgora();
   const sinc = useSincronizacao();
   const consulta = useQuery({
@@ -29,7 +34,7 @@ export function Detalhe({ codigo }: { codigo: string }) {
   const pedido = useMutation({ mutationFn: () => pedirAtualizacao(codigo) });
   const estadoPedido = useRef<EstadoPedido>({ feitos: 0, ultimoFalhou: false, emAndamento: false });
   const desde = useRef<number | null>(null);
-  const pendente = entrega?.historico_pendente === true;
+  const pendente = entrega?.historico_pendente === true && !entrega.ausente_no_portal;
   useEffect(() => {
     if (!deveSolicitar(pendente, estadoPedido.current)) return;
     const e = estadoPedido.current;
@@ -52,8 +57,8 @@ export function Detalhe({ codigo }: { codigo: string }) {
   }, [pendente]);
 
   const botaoVoltar = (
-    <button className="voltar" onClick={() => voltar("/")}>
-      ‹ Voltar à lista
+    <button className="voltar" onClick={() => voltar(caminho)}>
+      ‹ Voltar
     </button>
   );
 
@@ -69,69 +74,54 @@ export function Detalhe({ codigo }: { codigo: string }) {
   }
   if (!entrega) return null;
 
-  // Se o portal falhou para esta entrega, o coletor está respeitando o backoff: não é culpa dele.
-  const espera = explicarEspera(entrega.fila, agora, formatarHoraSegundos);
-  const demorou = pendente && !espera && desde.current !== null && Date.now() - desde.current > DEMORA_MS;
-  const modo = sinc.data?.coletor.modo;
+  const contextoHistorico = {
+    agora,
+    demorou: desde.current !== null && Date.now() - desde.current >= DEMORA_MS,
+    pedidoFalhou: pedido.isError && !deveSolicitar(pendente, estadoPedido.current),
+    modo: sinc.data?.coletor.modo,
+  };
+  const camposInvalidos = entrega.campos_invalidos.map((campo) => campo.replaceAll("_", " ")).join(", ");
 
   return (
-    <section>
+    <section className="detalhe-entrega">
       {botaoVoltar}
       <header className="cabecalho-detalhe">
-        <div>
-          <h2 className="codigo">{entrega.codigo_rastreio}</h2>
+        <div className="detalhe-identificacao">
+          <h1 className="codigo">{entrega.codigo_rastreio}</h1>
           <SeloStatus status={entrega.status} />
         </div>
         <div className="discreto">
-          Sincronizado {haQuanto(entrega.sincronizado_em, agora)}
+          <OrigemDoDado origem="base" rotulo="Gravada na base" /> {haQuanto(entrega.sincronizado_em, agora, "longo")}
           {consulta.isFetching ? " · atualizando…" : ""}
         </div>
       </header>
 
       {consulta.isError && <Aviso tipo="alerta">{descreverErro(consulta.error instanceof ErroDaApi ? consulta.error.status : undefined, consulta.error.message)} Mostrando os últimos dados recebidos; tentando de novo…</Aviso>}
       {entrega.ausente_no_portal && (
-        <Aviso tipo="alerta">
-          Esta entrega não aparece mais no portal (ausente desde {formatarDataHora(entrega.ausente_desde)}). Os dados abaixo são os últimos que o portal informou.
-        </Aviso>
+        <p className="detalhe-nota"><IconeDoDetalhe nome="alerta" /> <span>Entrega ausente no portal desde {formatarDataHora(entrega.ausente_desde)}. A tela mostra os dados já guardados.</span></p>
       )}
-      {entrega.formato_inesperado && (
-        <Aviso tipo="alerta">
-          O portal enviou algum campo em formato inesperado: <strong>{entrega.campos_invalidos.join(", ") || "campo não identificado"}</strong>.
-          O valor original está guardado; aqui aparece como “—” ou com o último valor válido.
-        </Aviso>
+      {entrega.formato_inesperado && !entrega.alertas.some((alerta) => alerta.tipo === "formato_inesperado") && (
+        <p className="detalhe-nota"><IconeDoDetalhe nome="alerta" /> <span>Formato inesperado em dados da entrega{camposInvalidos ? ` (${camposInvalidos})` : ""}.</span></p>
       )}
-      {pendente && (
-        <Aviso tipo="info">
-          <strong>Buscando histórico…</strong> O histórico completo desta entrega está sendo atualizado a partir do portal.
-          {pedido.isError && estadoPedido.current.feitos >= 3 && " Não foi possível pedir a atualização agora."}
-          {espera && ` ${espera}`}
-          {demorou && ` Ainda aguardando o coletor${modo ? ` (modo: ${modo})` : ""}; veja a página Sincronização.`}
-        </Aviso>
-      )}
-      {entrega.alertas.map((a) => (
-        <Aviso key={a.id} tipo="alerta">
-          Alerta: {a.tipo}
-          {a.contagem > 1 ? ` (${a.contagem} vezes)` : ""} — {formatarDataHora(a.ultimo_em)}
-        </Aviso>
-      ))}
+      {entrega.alertas.length > 0 && <AlertasDaEntrega alertas={entrega.alertas} camposInvalidos={camposInvalidos} />}
 
       <div className="grade-detalhe">
-        <Cartao titulo="Entrega">
+        <Cartao titulo="Entrega" icone="caixa">
           <Dado rotulo="Nota fiscal" valor={entrega.nota_fiscal} />
           <Dado rotulo="Pedido do cliente" valor={entrega.pedido_cliente} />
           <Dado rotulo="Previsão de entrega" valor={formatarData(entrega.previsao_entrega)} />
           <Dado rotulo="Entregue em" valor={entrega.entregue_em ? formatarDataHora(entrega.entregue_em) : "—"} />
-          <Dado rotulo="Registrada no portal" valor={formatarDataHora(entrega.criado_em)} />
-          <Dado rotulo="Atualizada no portal" valor={formatarDataHora(entrega.atualizado_em)} />
+          <Dado rotulo={<OrigemDoDado origem="portal" rotulo="Registrada no portal" />} valor={formatarDataHora(entrega.criado_em)} />
+          <Dado rotulo={<OrigemDoDado origem="portal" rotulo="Atualizada no portal" />} valor={formatarDataHora(entrega.atualizado_em)} />
         </Cartao>
-        <Cartao titulo="Destinatário">
+        <Cartao titulo="Destinatário" icone="destino">
           <Dado rotulo="Nome" valor={entrega.destinatario.nome} />
           <Dado rotulo="Cidade/UF" valor={[entrega.destinatario.cidade, entrega.destinatario.uf].filter(Boolean).join("/") || null} />
         </Cartao>
-        <Cartao titulo="Origem">
+        <Cartao titulo="Origem" icone="origem">
           <Dado rotulo="Unidade despachante" valor={[entrega.origem.cidade, entrega.origem.uf].filter(Boolean).join("/") || null} />
         </Cartao>
-        <Cartao titulo="Carga">
+        <Cartao titulo="Carga" icone="carga">
           <Dado rotulo="Peso" valor={formatarPeso(entrega.peso_kg)} />
           <Dado rotulo="Volumes" valor={formatarInteiro(entrega.volumes)} />
           <Dado rotulo="Valor da mercadoria" valor={formatarReais(entrega.valor_mercadoria)} />
@@ -139,22 +129,21 @@ export function Detalhe({ codigo }: { codigo: string }) {
         </Cartao>
       </div>
 
-      <h3>Histórico de ocorrências</h3>
-      <LinhaDoTempo entrega={entrega} />
+      <HistoricoDaEntrega entrega={entrega} contexto={contextoHistorico} />
     </section>
   );
 }
 
-function Cartao({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+function Cartao({ titulo, icone, children }: { titulo: string; icone: NomeIconeDoDetalhe; children: React.ReactNode }) {
   return (
-    <div className="cartao">
-      <h3>{titulo}</h3>
+    <div className="cartao" data-cartao={icone}>
+      <h2><IconeDoDetalhe nome={icone} /> {titulo}</h2>
       <dl>{children}</dl>
     </div>
   );
 }
 
-function Dado({ rotulo, valor }: { rotulo: string; valor: string | null | undefined }) {
+function Dado({ rotulo, valor }: { rotulo: React.ReactNode; valor: string | null | undefined }) {
   return (
     <div className="dado">
       <dt>{rotulo}</dt>
@@ -163,42 +152,22 @@ function Dado({ rotulo, valor }: { rotulo: string; valor: string | null | undefi
   );
 }
 
-const mesmaOcorrencia = (a: OcorrenciaApi | undefined, b: OcorrenciaApi | null) =>
-  !!a && !!b && a.tipo === b.tipo && a.ocorrido_em === b.ocorrido_em;
-
-/**
- * O histórico guardado, do mais antigo ao mais recente. Se o histórico está atrás da última
- * ocorrência que a lista já mostra (histórico pendente), ela entra no fim, destacada
- * como "atualizando", até o histórico completo chegar.
- */
-function LinhaDoTempo({ entrega }: { entrega: EntregaDetalheApi }) {
-  const itens: { o: OcorrenciaApi; provisoria: boolean; chave: string }[] = entrega.ocorrencias.map((o) => ({ o, provisoria: false, chave: `s${o.seq}` }));
-  const ultima = entrega.ultima_ocorrencia;
-  if (entrega.historico_pendente && ultima && !mesmaOcorrencia(entrega.ocorrencias.at(-1), ultima)) {
-    itens.push({ o: ultima, provisoria: true, chave: "ultima" });
-  }
-  if (itens.length === 0) {
-    return <p className="discreto">{entrega.historico_pendente ? "Buscando histórico…" : "Nenhuma ocorrência registrada."}</p>;
-  }
+function AlertasDaEntrega({ alertas, camposInvalidos }: { alertas: AlertaApi[]; camposInvalidos: string }) {
   return (
-    <ol className="linha-do-tempo">
-      {itens.map(({ o, provisoria, chave }, i) => (
-        <li key={chave} className={provisoria ? "provisoria" : undefined}>
-          <span className="ponto" aria-hidden="true" />
-          <div className="ocorrencia">
-            <div className="ocorrencia-topo">
-              <strong>{o.descricao ?? o.tipo ?? "Ocorrência"}</strong>
-              {provisoria && <span className="marca marca-info">atualizando</span>}
-              {!provisoria && i === itens.length - 1 && !entrega.historico_pendente && <span className="marca marca-neutra">mais recente</span>}
-            </div>
-            <div className="discreto">
-              {formatarDataHoraSegundos(o.ocorrido_em)}
-              {o.local ? ` · ${o.local}` : ""}
-              {o.tipo ? ` · ${o.tipo}` : ""}
-            </div>
-          </div>
-        </li>
-      ))}
-    </ol>
+    <details className="detalhe-alertas">
+      <summary><IconeDoDetalhe nome="alerta" /> {formatarInteiro(alertas.length)} {alertas.length === 1 ? "alerta desta entrega" : "alertas desta entrega"}</summary>
+      <ul>
+        {alertas.map((alerta) => {
+          const { titulo, impacto } = descreverAlerta(alerta.tipo);
+          return (
+            <li key={alerta.id}>
+              <strong>{titulo}</strong>
+              <p>{impacto}{alerta.tipo === "formato_inesperado" && camposInvalidos ? ` Campos: ${camposInvalidos}.` : ""}</p>
+              <span className="discreto">{alerta.contagem > 1 && `${formatarInteiro(alerta.contagem)} detecções · `}Última em {formatarDataHora(alerta.ultimo_em)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }

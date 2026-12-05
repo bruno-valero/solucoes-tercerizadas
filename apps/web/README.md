@@ -14,11 +14,15 @@ pnpm --filter @rotacerta/web build               # gera dist/, que a API serve
 
 | Tela | URL | O que mostra |
 |---|---|---|
-| Lista | `/` | Código, nota fiscal, destinatário, origem, status, previsão, atualizado em; filtro de status (vem de `/api/status`), busca, ordenação, 20 por página, opção de mostrar ausentes |
-| Detalhe | `/?entrega=CODIGO` | Todos os dados da entrega, avisos e o histórico completo em linha do tempo |
-| Sincronização | `/#sincronizacao` | Modo do coletor, carga inicial, saúde por rota, fila, contagem local × painel, alertas, contadores |
+| Painel | `/` | Indicadores, entregas em trânsito por UF, etapas, despachos e entregas dos últimos 14 dias e entregas atualizadas recentemente |
+| Entregas | `/entregas` | Lista paginada com busca, filtros, ordenação e opção de incluir ausentes |
+| Ocorrências | `/ocorrencias` | Entregas com ocorrência, com o evento mais recente e acesso ao histórico |
+| Sincronização | `/sincronizacao` | Alertas, modo do coletor, carga inicial, históricos e sua fila, saúde por rota, conferência de contagens e contadores |
+| Detalhe | `/entregas?entrega=CODIGO` ou `/ocorrencias?entrega=CODIGO` | Dados da entrega, avisos e histórico completo em linha do tempo |
 
-O estado da navegação vive na URL (sem roteador): voltar do detalhe devolve a mesma página, filtro e busca.
+O estado da navegação vive na URL. Voltar do detalhe devolve a página, os filtros e a busca anteriores. Os links antigos `/#painel`, `/#sincronizacao`, `/?entrega=CODIGO` e links de filtro a partir de `/` continuam válidos.
+
+O cabeçalho mostra um indicador de atenção em todas as telas quando a atualização da lista ou dos históricos pode estar comprometida, ou quando o coletor observa instabilidade no portal. A página de Sincronização apresenta os detalhes por rota.
 
 ## Decisões
 

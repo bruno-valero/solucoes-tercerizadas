@@ -13,6 +13,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { contaComoAtividade, registrarAtividade } from "./atividade.ts";
 import { ErroHttp } from "./erros.ts";
 import { rotasEntregas } from "./rotas/entregas.ts";
+import { rotasPainel } from "./rotas/painel.ts";
 import { rotasSincronizacao } from "./rotas/sincronizacao.ts";
 
 export interface OpcoesApp {
@@ -68,6 +69,7 @@ export async function criarApp(sql: Conexao, opcoes: OpcoesApp = {}): Promise<Fa
   });
 
   await app.register(rotasEntregas(sql));
+  await app.register(rotasPainel(sql));
   await app.register(rotasSincronizacao(sql));
 
   if (opcoes.pastaWeb && existsSync(opcoes.pastaWeb)) {

@@ -1,6 +1,6 @@
 /**
  * Sinal de atividade da interface. Cada requisição às rotas de leitura da interface
- * (`/api/entregas*`, `/api/status`, `/api/sincronizacao`) marca `atividade_interface.ativa_em`;
+ * (`/api/entregas*`, `/api/status`, `/api/painel`, `/api/sincronizacao`) marca `atividade_interface.ativa_em`;
  * o coletor lê esse instante para acelerar o incremental enquanto alguém olha a tela.
  *
  * - No máximo uma escrita a cada 5 s: a própria condição do UPDATE decide (não escreve se
@@ -11,7 +11,7 @@
 import type { Conexao } from "@rotacerta/banco";
 
 /** Rotas cuja consulta indica que a interface está aberta. */
-const ROTAS_DE_ATIVIDADE = /^\/api\/(entregas|status|sincronizacao)(\/|$)/;
+const ROTAS_DE_ATIVIDADE = /^\/api\/(entregas|status|painel|sincronizacao)(\/|$)/;
 
 /** O caminho (sem query string) conta como atividade da interface? */
 export function contaComoAtividade(url: string): boolean {

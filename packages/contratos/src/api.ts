@@ -11,8 +11,8 @@
  * - Nada aqui expõe a sessão do portal (`sessao_portal`) nem o `envio_link`.
  */
 import { z } from "zod";
-import { ORDENACOES } from "./constantes.ts";
-import { Data, DataHora } from "./portal.ts";
+import { ORDENACOES, UFS } from "./constantes.ts";
+import { Data, DataHora, StatusEntrega } from "./portal.ts";
 
 // ---------------------------------------------------------------------------
 // Erros
@@ -47,6 +47,8 @@ export const OcorrenciaHistorico = OcorrenciaApi.extend({
 });
 export type OcorrenciaHistorico = z.output<typeof OcorrenciaHistorico>;
 
+const EstadoFilaDetalhe = z.enum(["pendente", "esgotada"]);
+
 /** Uma entrega na lista. */
 export const EntregaItem = z.object({
   codigo_rastreio: z.string(),
@@ -64,6 +66,8 @@ export const EntregaItem = z.object({
   /** Última gravação vinda do portal (a interface a usa para destacar o que mudou). */
   sincronizado_em: DataHora,
   historico_pendente: z.boolean(),
+  /** Estado do pedido de histórico no momento da leitura da lista. */
+  estado_fila_historico: EstadoFilaDetalhe.nullable().optional(),
   formato_inesperado: z.boolean(),
   ausente_no_portal: z.boolean(),
 });
@@ -86,11 +90,20 @@ const BooleanoDaUrl = z.preprocess(
   z.boolean(),
 );
 
+export const RecorteListaApi = z.enum(["em_transito", "atrasadas", "entregues_hoje"]);
+
+/** A data do filtro segue o calendário de São Paulo, com precisão de minutos. */
+const DataHoraDoFiltro = z.iso.datetime({ local: true, precision: -1 }).length(16)
+  .refine((valor) => !valor.startsWith("0000-"));
+
 /** Parâmetros de `GET /api/entregas` (vêm da query string, sempre como texto). */
 export const ParametrosListaApi = z.object({
   pagina: z.coerce.number().int().min(1).default(1),
   por_pagina: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.string().trim().min(1).optional(),
+  status: StatusEntrega.optional(),
+  recorte: RecorteListaApi.optional(),
+  uf_destino: z.enum(UFS).optional(),
+  atualizado_desde: DataHoraDoFiltro.optional(),
   busca: z.string().trim().min(1).max(200).optional(),
   ordenar: z.enum(ORDENACOES).default("-criado_em"),
   incluir_ausentes: BooleanoDaUrl.default(false),
@@ -129,7 +142,7 @@ export const EntregaDetalheApi = EntregaItem.extend({
   fila: z
     .object({
       prioridade: z.int(),
-      estado: z.enum(["pendente", "esgotada"]),
+      estado: EstadoFilaDetalhe,
       tentativas: z.int().nonnegative(),
       /** Com `tentativas > 0` e no futuro: o portal falhou para esta entrega e o coletor espera até lá. */
       proxima_tentativa_em: DataHora,
@@ -167,6 +180,53 @@ export const StatusApi = z.object({
   ausentes: z.int().nonnegative(),
 });
 export type StatusApi = z.output<typeof StatusApi>;
+
+// ---------------------------------------------------------------------------
+// Painel
+// ---------------------------------------------------------------------------
+
+const ContagemPainel = z.int().nonnegative();
+
+/** Resposta de `GET /api/painel`, calculada sobre as entregas visíveis da base local. */
+export const PainelApi = z.object({
+  indicadores: z.object({
+    pontualidade: z.object({ no_prazo: ContagemPainel, avaliadas: ContagemPainel }),
+    em_transito: ContagemPainel,
+    atrasadas: ContagemPainel,
+    tempo_medio: z.object({
+      horas: z.number().nonnegative().nullable(),
+      avaliadas: ContagemPainel,
+      elegiveis: ContagemPainel,
+    }),
+  }),
+  por_uf: z.array(z.object({
+    uf: z.enum(UFS),
+    em_transito: ContagemPainel,
+    ultima_mudanca_em: DataHora.nullable(),
+  })),
+  transito_sem_uf: ContagemPainel,
+  por_status: z.array(z.object({ status: TextoOuNulo, total: ContagemPainel })),
+  por_dia: z.array(z.object({
+    dia: Data,
+    criadas: ContagemPainel,
+    /** Entregas pela primeira saída de filial registrada no histórico. */
+    despachadas: ContagemPainel,
+    entregues: ContagemPainel,
+  })).length(14),
+  recentes: z.array(z.object({
+    codigo_rastreio: z.string(),
+    destinatario_nome: TextoOuNulo,
+    destinatario_cidade: TextoOuNulo,
+    destinatario_uf: TextoOuNulo,
+    status: TextoOuNulo,
+    previsao_entrega: Data.nullable(),
+    atualizado_em: DataHora,
+    sincronizado_em: DataHora,
+    historico_pendente: z.boolean(),
+    estado_fila_historico: EstadoFilaDetalhe.nullable(),
+  })).max(8),
+});
+export type PainelApi = z.output<typeof PainelApi>;
 
 // ---------------------------------------------------------------------------
 // Sincronização

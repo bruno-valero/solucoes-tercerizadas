@@ -5,7 +5,7 @@ import { contaComoAtividade, registrarAtividade } from "../src/atividade.ts";
 
 describe("contaComoAtividade", () => {
   it("conta as rotas de leitura da interface, com ou sem query string", () => {
-    for (const u of ["/api/entregas", "/api/entregas?pagina=2", "/api/entregas/RC123", "/api/entregas/RC123/atualizar", "/api/status", "/api/status?incluir_ausentes=true", "/api/sincronizacao"]) {
+    for (const u of ["/api/entregas", "/api/entregas?pagina=2", "/api/entregas/RC123", "/api/entregas/RC123/atualizar", "/api/status", "/api/status?incluir_ausentes=true", "/api/painel", "/api/sincronizacao"]) {
       assert.equal(contaComoAtividade(u), true, u);
     }
   });
