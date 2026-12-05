@@ -21,6 +21,22 @@ export interface ConfigConta {
   nomeResponsavel: string;
 }
 
+/** Modo de `/v2` quando a conta está encerrada ou não liberada (só vale com o efeito ligado). */
+export type ModoV2Conta = "normal" | "vazio" | "403";
+
+export interface EfeitoConta {
+  /**
+   * O que `encerrado=true` e `liberado=false` fazem com as rotas `/v2`:
+   * - `normal` (padrão): nada, as rotas respondem como se a conta estivesse ativa (o que se viu no real);
+   * - `vazio`: lista com `total: 0` e `itens: []`, painel zerado e detalhe 404;
+   * - `403`: erro 403 com `acesso_expirado` (encerrado) ou `ambiente_em_preparacao` (não liberado).
+   *   HIPÓTESE: esses códigos de erro são inventados; o real nunca foi observado nesses estados.
+   */
+  v2: ModoV2Conta;
+  /** `true` = `/auth/renovar` também responde 403 (mesmos códigos, mesma hipótese). Padrão `false`. */
+  renovar: boolean;
+}
+
 export interface OpcoesPortalFalso {
   /** Porta TCP. Padrão 0 (o sistema escolhe uma livre; use `url` do resultado). */
   porta?: number;
@@ -36,12 +52,43 @@ export interface OpcoesPortalFalso {
   diretorioAmostras?: string | null;
   /** Pasta com o front-end (`bundle`). `null` = não servir o front-end. */
   diretorioBundle?: string | null;
-  /** Relógio. Padrão: manual (o tempo só passa com `controle.avancar`). */
+  /**
+   * Relógio. Padrão: dados manuais (só andam com `controle.avancar`) e protocolo em tempo real
+   * (janela do limite, token e cookie andam sozinhos). Veja `relogio.ts`.
+   */
   relogio?: OpcoesRelogio;
   /** Ritmo das entregas novas. Padrão 13 por hora (o do portal real). 0 desliga. */
   entregasPorHora?: number;
   /** Intervalo entre ocorrências de uma entrega, [min, max] ms. Padrão 20 a 22 minutos (o real). */
   intervaloOcorrenciaMs?: [number, number];
+  /**
+   * `nenhum` (padrão): nenhuma entrega empata em `criado_em` (como nos 10 itens validados no real).
+   * `instavel`: o gerador cria grupos de entregas com o MESMO `criado_em` e o MESMO `atualizado_em`,
+   * e a ordem dentro de cada grupo varia entre requisições (pseudoaleatória e determinística:
+   * semente + contador de consultas). Sem desempate estável, a paginação por offset pode pular itens.
+   */
+  empates?: "nenhum" | "instavel";
+  /**
+   * Como `ocorrencia_retroativa` e `ocorrencia_futura` fixam `atualizado_em`:
+   * - `i4` (padrão): respeita a I4 (62 de 62 entregas reais): `atualizado_em` = `ocorrido_em` da nova
+   *   última ocorrência. A retroativa fica ABAIXO da marca do incremental; a futura fica no futuro;
+   * - `agora`: `atualizado_em` = agora (a variante antiga, visível ao incremental; quebra a I4).
+   * Cada chamada pode escolher a sua com `variante`.
+   */
+  mutacaoAtualizadoEm?: "i4" | "agora";
+  /** Atraso de visibilidade padrão da mutação `atraso_visibilidade`, em ms. Padrão 30 s. */
+  atrasoVisibilidadeMs?: number;
+  /** Efeito do estado da conta sobre `/v2` e `/auth/renovar`. Padrão: nenhum. */
+  efeitoConta?: Partial<EfeitoConta>;
+  /** `true` = o 429 traz `Retry-After` (segundos). Padrão `false`: o real não manda (observado). */
+  retryAfter?: boolean;
+  /**
+   * `true` = `atualizado_desde` aceita só os 4 formatos validados (com fuso, sem fuso, UTC com `Z`,
+   * só minutos) e o resto dá `400 parametro_invalido`. Padrão `false`: aceita também data simples etc.
+   */
+  atualizadoDesdeEstrito?: boolean;
+  /** `deslizante` (padrão): as 8 h contam da última renovação. `absoluta`: contam do login. */
+  expiracaoCookie?: "deslizante" | "absoluta";
   /** Credenciais aceitas no login. Padrão `demo` / `demo123`. */
   credenciais?: { login: string; senha: string };
   conta?: Partial<ConfigConta>;
@@ -68,6 +115,13 @@ export interface OpcoesResolvidas {
   relogio: OpcoesRelogio;
   entregasPorHora: number;
   intervaloOcorrenciaMs: [number, number];
+  empates: "nenhum" | "instavel";
+  mutacaoAtualizadoEm: "i4" | "agora";
+  atrasoVisibilidadeMs: number;
+  efeitoConta: EfeitoConta;
+  retryAfter: boolean;
+  atualizadoDesdeEstrito: boolean;
+  expiracaoCookie: "deslizante" | "absoluta";
   credenciais: { login: string; senha: string };
   conta: ConfigConta;
   tokenTtlMs: number;
@@ -89,6 +143,13 @@ export function resolverOpcoes(o: OpcoesPortalFalso): OpcoesResolvidas {
     relogio: o.relogio ?? {},
     entregasPorHora: o.entregasPorHora ?? 13,
     intervaloOcorrenciaMs: o.intervaloOcorrenciaMs ?? [20 * 60_000, 22 * 60_000],
+    empates: o.empates ?? "nenhum",
+    mutacaoAtualizadoEm: o.mutacaoAtualizadoEm ?? "i4",
+    atrasoVisibilidadeMs: o.atrasoVisibilidadeMs ?? 30_000,
+    efeitoConta: { v2: "normal", renovar: false, ...o.efeitoConta },
+    retryAfter: o.retryAfter ?? false,
+    atualizadoDesdeEstrito: o.atualizadoDesdeEstrito ?? false,
+    expiracaoCookie: o.expiracaoCookie ?? "deslizante",
     credenciais: o.credenciais ?? { login: "demo", senha: "demo123" },
     conta: {
       nomeEmpresa: "Importadora Freitas Ltda.",

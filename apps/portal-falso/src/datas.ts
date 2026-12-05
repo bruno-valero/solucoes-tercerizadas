@@ -71,3 +71,22 @@ export function interpretarDataHora(texto: string): number | null {
   }
   return utc - offsetMin * 60_000;
 }
+
+/** Os quatro formatos de `atualizado_desde` validados no portal real (`amostras-api/validacao`). */
+const FORMATOS_ESTRITOS = [
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/, // ISO com fuso
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/, // sem fuso (lido como -03:00)
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, // UTC com Z
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, // só minutos (o que a tela envia)
+];
+
+/**
+ * Como `interpretarDataHora`, mas aceita SÓ os 4 formatos validados no portal real. Tudo o mais
+ * (data simples, milissegundos, `z` minúsculo, fuso sem dois-pontos, `+` virado em espaço pela
+ * falta de codificação na URL) devolve `null`. Não se sabe se o real aceita esses outros formatos;
+ * o modo estrito serve para o coletor não depender deles.
+ */
+export function interpretarDataHoraEstrita(texto: string): number | null {
+  if (!FORMATOS_ESTRITOS.some((f) => f.test(texto))) return null;
+  return interpretarDataHora(texto);
+}

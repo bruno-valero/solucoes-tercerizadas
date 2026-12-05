@@ -1,12 +1,12 @@
 /** Cabeçalho de cliente, login, renovação com rotação de cookie, expiração do token e limite de login. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { subir } from "../apoio/ajuda.ts";
+import { PROTOCOLO_MANUAL, subir } from "../apoio/ajuda.ts";
 
 const CLIENTE_RECUSADO = { erro: "cliente_nao_suportado", mensagem: "Cliente não suportado." };
 
 describe("X-RC-Client", async () => {
-  const c = await subir();
+  const c = await subir(PROTOCOLO_MANUAL);
   const { token, cookie } = await c.entrar();
 
   it("valor errado ou ausente responde 400 em todas as rotas, inclusive /auth/*", async () => {
@@ -32,7 +32,7 @@ describe("X-RC-Client", async () => {
 });
 
 describe("login", async () => {
-  const c = await subir();
+  const c = await subir(PROTOCOLO_MANUAL);
 
   it("aceita as credenciais e define o cookie HttpOnly com o caminho e a idade do real", async () => {
     const r = await c.pedir("POST", "/api/_/auth/sessao", { corpo: { login: "demo", senha: "demo123" } });
@@ -67,7 +67,7 @@ describe("login", async () => {
   });
 
   it("acesso_expirado quando a conta está encerrada e conta_nao_ativada quando não ativada", async () => {
-    const x = await subir();
+    const x = await subir(PROTOCOLO_MANUAL);
     x.portal.controle.conta.definir({ encerrado: true });
     let r = await x.pedir("POST", "/api/_/auth/sessao", { corpo: { login: "demo", senha: "demo123" } });
     assert.equal(r.corpo.erro, "acesso_expirado");
@@ -80,7 +80,7 @@ describe("login", async () => {
   });
 
   it("excesso de logins na janela dá limite_excedido (429), e a janela reinicia com o tempo", async () => {
-    const x = await subir({ limiteLogin: { max: 3, janelaMs: 60_000 } });
+    const x = await subir({ ...PROTOCOLO_MANUAL, limiteLogin: { max: 3, janelaMs: 60_000 } });
     for (let i = 0; i < 3; i++) {
       assert.equal((await x.pedir("POST", "/api/_/auth/sessao", { corpo: { login: "demo", senha: "demo123" } })).status, 200);
     }
@@ -94,7 +94,7 @@ describe("login", async () => {
 });
 
 describe("renovação", async () => {
-  const c = await subir();
+  const c = await subir(PROTOCOLO_MANUAL);
 
   it("troca o cookie e invalida o anterior (sessao_invalida)", async () => {
     const { cookie } = await c.entrar();
@@ -151,10 +151,10 @@ describe("renovação", async () => {
 
 describe("expiração do token", async () => {
   it("o token vale ~3 minutos e, vencido, responde 401 token_expirado em rota autenticada", async () => {
-    const c = await subir();
+    const c = await subir(PROTOCOLO_MANUAL);
     const login = await c.pedir("POST", "/api/_/auth/sessao", { corpo: { login: "demo", senha: "demo123" } });
     const token = login.corpo.access_token as string;
-    const segundos = (Date.parse(login.corpo.expira_em) - Date.parse(c.portal.controle.estado().agora)) / 1000;
+    const segundos = (Date.parse(login.corpo.expira_em) - Date.parse(c.portal.controle.estado().agoraSimulada)) / 1000;
     assert.equal(segundos, 180);
     c.portal.controle.avancar(2 * 60_000 + 59_000);
     assert.equal((await c.get("/api/_/conta/estado", token)).status, 200);
@@ -165,7 +165,7 @@ describe("expiração do token", async () => {
   });
 
   it("a validade é configurável", async () => {
-    const c = await subir({ tokenTtlMs: 10_000 });
+    const c = await subir({ ...PROTOCOLO_MANUAL, tokenTtlMs: 10_000 });
     const { token } = await c.entrar();
     c.portal.controle.avancar(9000);
     assert.equal((await c.get("/api/_/conta/estado", token)).status, 200);

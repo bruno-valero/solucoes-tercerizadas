@@ -19,7 +19,13 @@ export interface ContextoGeracao {
   segundosUsados: Set<number>;
   /** Intervalo entre ocorrências, em ms: sorteado em [min, max]. */
   intervaloMs: readonly [number, number];
+  /** `true` = parte das entregas nasce em grupos que empatam em `criado_em` e `atualizado_em`. */
+  empates?: boolean;
 }
+
+/** Chance de uma chegada ser um grupo de empate, e o tamanho do grupo (modo `instavel`). */
+const CHANCE_GRUPO = 0.3;
+const TAMANHO_GRUPO: readonly [number, number] = [2, 5];
 
 const dinheiro = (x: number) => Math.round(x * 100) / 100;
 
@@ -97,13 +103,50 @@ export function novaEntrega(ctx: ContextoGeracao, criadoMs: number): Registro {
   return registro;
 }
 
+/**
+ * Cria `tamanho` entregas com o MESMO `criado_em` e o mesmo plano, no mesmo ritmo: seguem juntas, e
+ * por isso empatam também em `atualizado_em` (a I4 amarra os dois às ocorrências). Só os dados
+ * pessoais (código, nota, destinatário...) diferem. Cada membro vira uma entrega independente: uma
+ * mutação em um deles quebra o empate.
+ */
+export function novoGrupo(ctx: ContextoGeracao, criadoMs: number, tamanho: number): Registro[] {
+  const modelo = novaEntrega(ctx, criadoMs);
+  const intervalos = modelo.plano.map(() => sortearIntervalo(ctx));
+  const grupo: Registro[] = [modelo];
+  for (let i = 1; i < tamanho; i++) {
+    const outro = novaEntrega(ctx, criadoMs);
+    outro.plano = [...modelo.plano];
+    grupo.push(outro);
+  }
+  for (const r of grupo) {
+    r.intervalos = intervalos;
+    r.proximaEm = r.criadoMs + (intervalos[0] ?? 0);
+    // O status inicial e a previsão também são iguais, para o grupo parecer um lote só.
+    r.previsao_entrega = modelo.previsao_entrega;
+  }
+  return grupo;
+}
+
+/** Quantas entregas nascem agora: 1 ou, no modo `instavel`, às vezes um grupo de empate. */
+export function sortearTamanhoDaChegada(ctx: ContextoGeracao): number {
+  if (!ctx.empates || !ctx.rng.chance(CHANCE_GRUPO)) return 1;
+  return ctx.rng.inteiro(TAMANHO_GRUPO[0], TAMANHO_GRUPO[1]);
+}
+
+/** Cria a(s) entrega(s) de uma chegada em `criadoMs` (a mesma reserva de segundo para o grupo todo). */
+export function novasEntregas(ctx: ContextoGeracao, criadoMs: number, tamanho: number): Registro[] {
+  return tamanho > 1 ? novoGrupo(ctx, criadoMs, tamanho) : [novaEntrega(ctx, criadoMs)];
+}
+
 /** Executa o próximo passo do plano, no horário agendado. */
 export function darPasso(ctx: ContextoGeracao, r: Registro): void {
   const tipo = r.plano.shift();
   if (tipo === undefined || r.proximaEm === null) return;
   const ms = r.proximaEm;
   aplicarOcorrencia(r, tipo, ms, ctx.proximaSeq());
-  r.proximaEm = r.plano.length > 0 ? ms + sortearIntervalo(ctx) : null;
+  // Grupo de empate: o intervalo vem da lista compartilhada (o índice é o número de ocorrências já feitas).
+  const intervalo = r.intervalos?.[r.ocorrencias.length - 1] ?? sortearIntervalo(ctx);
+  r.proximaEm = r.plano.length > 0 ? ms + intervalo : null;
 }
 
 /** Executa todos os passos agendados até `ateMs` (inclusive). */
@@ -120,7 +163,8 @@ export interface OpcoesHistorico {
 /**
  * Gera `total` entregas espalhadas pelos últimos `dias` dias, já com o histórico vivido até `agoraMs`.
  * 20% caem no último dia e 10% no anterior (o portal real tinha esse pico); o resto se distribui
- * por igual. As mais recentes ainda estão em andamento.
+ * por igual. As mais recentes ainda estão em andamento. Com `ctx.empates`, parte delas nasce em
+ * grupos de empate (o total de entregas continua o pedido).
  */
 export function gerarHistorico(ctx: ContextoGeracao, { total, agoraMs, dias }: OpcoesHistorico): Registro[] {
   const { rng } = ctx;
@@ -136,10 +180,14 @@ export function gerarHistorico(ctx: ContextoGeracao, { total, agoraMs, dias }: O
   }
   instantes.sort((a, b) => a - b);
   const registros: Registro[] = [];
-  for (const t of instantes) {
-    const r = novaEntrega(ctx, reservarSegundo(ctx, t));
-    avancarHistorico(ctx, r, agoraMs);
-    registros.push(r);
+  for (let i = 0; i < instantes.length; ) {
+    const tamanho = Math.min(sortearTamanhoDaChegada(ctx), instantes.length - i);
+    const t = instantes[i] as number;
+    i += tamanho;
+    for (const r of novasEntregas(ctx, reservarSegundo(ctx, t), tamanho)) {
+      avancarHistorico(ctx, r, agoraMs);
+      registros.push(r);
+    }
   }
   return registros;
 }

@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { CLIENTE_PORTAL, ORDENACOES, PedidoSessao, PREFIXO_API } from "@rotacerta/contratos";
 import { criarControle, tratarControleHttp, type Controle } from "./controle.ts";
 import type { Contexto } from "./contexto.ts";
-import { formatarDataHora, interpretarDataHora } from "./datas.ts";
+import { formatarDataHora, interpretarDataHora, interpretarDataHoraEstrita } from "./datas.ts";
 import { Falhas, type ChaveRota } from "./falhas.ts";
 import { servirEstatico } from "./estatico.ts";
 import { carregarAmostras } from "./gerador.ts";
@@ -47,8 +47,31 @@ const LIMITE_CORPO = 2_000_000;
 const MENSAGENS_AUTH: Record<string, string> = {
   token_expirado: "Token expirado.",
   token_invalido: "Token inválido.",
-  sessao_invalida: "Sessão inválida ou expirada.",
+  // Igual ao real (`amostras-api/validacao/sonda-1-renovar-cookie-antigo.json`).
+  sessao_invalida: "Sessão inválida. Faça login novamente.",
 };
+
+/** Erros 403 do estado da conta (`efeitoConta`). HIPÓTESE: os códigos e as mensagens são inventados. */
+const ERROS_CONTA = {
+  acesso_expirado: "O período de acesso às entregas terminou.",
+  ambiente_em_preparacao: "O ambiente está em preparação. Tente novamente mais tarde.",
+} as const;
+
+/** Qual restrição a conta impõe agora: encerrada tem precedência sobre não liberada. */
+function restricaoDaConta(ctx: Contexto): keyof typeof ERROS_CONTA | null {
+  if (ctx.conta.encerrado) return "acesso_expirado";
+  if (!ctx.conta.liberado) return "ambiente_em_preparacao";
+  return null;
+}
+
+/** Um `%` malformado na URL não pode virar erro 500: o valor cru é usado e não casa com nenhuma entrega. */
+function decodificar(texto: string): string {
+  try {
+    return decodeURIComponent(texto);
+  } catch {
+    return texto;
+  }
+}
 
 function resolverRota(sub: string): Rota | null {
   const partes = sub.split("/").filter(Boolean);
@@ -67,7 +90,7 @@ function resolverRota(sub: string): Rota | null {
   }
   if (a === "v2" && b === "entregas" && n === 2) return { chave: "lista", metodos: ["GET"], autenticada: true, v2: true };
   if (a === "v2" && b === "entregas" && n === 3) {
-    return { chave: "detalhe", metodos: ["GET"], autenticada: true, v2: true, parametro: decodeURIComponent(c as string) };
+    return { chave: "detalhe", metodos: ["GET"], autenticada: true, v2: true, parametro: decodificar(c as string) };
   }
   if (a === "envio" && n === 2) {
     return { chave: "envio", metodos: ["GET", "POST"], autenticada: false, v2: false, parametro: b as string };
@@ -166,12 +189,18 @@ function campoExtraDe(ctx: Contexto, rota: ChaveRota): CampoExtra {
   };
 }
 
+/** `Retry-After` do 429, só com a opção `retryAfter` (o real não manda). Em segundos, no mínimo 1. */
+function retryAfterDe(ctx: Contexto, segundos: number): Record<string, string> {
+  return ctx.retryAfter ? { "Retry-After": String(Math.max(1, Math.ceil(segundos))) } : {};
+}
+
 function resposta(ctx: Contexto, corpoToken: Credenciais): Resposta {
   return {
     status: 200,
     corpo: {
       access_token: corpoToken.token,
-      expira_em: formatarDataHora(corpoToken.expiraEmMs),
+      // Na linha do tempo do cabeçalho `Date` (a dos dados), não na do relógio do protocolo.
+      expira_em: formatarDataHora(ctx.sim.agoraMs + corpoToken.ttlMs),
       liberado: ctx.conta.liberado,
     },
     cabecalhos: { "Set-Cookie": definirCookie(corpoToken.cookie, corpoToken.cookieMaxAgeSegundos) },
@@ -185,7 +214,12 @@ function resposta(ctx: Contexto, corpoToken: Credenciais): Resposta {
 function login(ctx: Contexto, req: IncomingMessage, corpo: unknown): Resposta {
   const tentativa = ctx.limiteLogin.registrar(req.socket.remoteAddress ?? "?");
   if (!tentativa.permitido) {
-    return erro(429, "limite_excedido", "Muitas tentativas de acesso. Aguarde alguns minutos e tente novamente.");
+    return erro(
+      429,
+      "limite_excedido",
+      "Muitas tentativas de acesso. Aguarde alguns minutos e tente novamente.",
+      retryAfterDe(ctx, tentativa.resetSegundos),
+    );
   }
   const pedido = PedidoSessao.safeParse(corpo);
   if (!pedido.success) return erro(400, "requisicao_invalida", "Informe login e senha.");
@@ -200,7 +234,12 @@ function login(ctx: Contexto, req: IncomingMessage, corpo: unknown): Resposta {
 }
 
 function renovar(ctx: Contexto, req: IncomingMessage): Resposta {
-  const r = ctx.sessoes.renovar(cookieDe(req));
+  const cookie = cookieDe(req);
+  if (ctx.efeitoConta.renovar && ctx.sessoes.cookieValido(cookie)) {
+    const restricao = restricaoDaConta(ctx);
+    if (restricao) return erro(403, restricao, ERROS_CONTA[restricao]);
+  }
+  const r = ctx.sessoes.renovar(cookie);
   if ("erro" in r) return erro(401, "sessao_invalida", MENSAGENS_AUTH.sessao_invalida as string);
   return resposta(ctx, r);
 }
@@ -239,7 +278,7 @@ function perfil(ctx: Contexto, req: IncomingMessage): Resposta {
 function envio(ctx: Contexto, req: IncomingMessage, link: string): Resposta {
   if (link !== ctx.conta.envioLink) return erro(404, "nao_encontrado", "Link de envio não encontrado.");
   if (req.method === "POST") {
-    return { status: 200, corpo: { recebido_em: formatarDataHora(ctx.relogio.agora()) } };
+    return { status: 200, corpo: { recebido_em: formatarDataHora(ctx.sim.agoraMs) } };
   }
   return {
     status: 200,
@@ -247,7 +286,7 @@ function envio(ctx: Contexto, req: IncomingMessage, link: string): Resposta {
   };
 }
 
-function lista(ctx: Contexto, url: URL): Resposta {
+function lista(ctx: Contexto, url: URL, vazio: boolean): Resposta {
   const q = url.searchParams;
   const pagina = inteiroPositivo(q.get("pagina")) ?? 1;
   // O portal real recorta em silêncio: o valor valendo é o devolvido na resposta.
@@ -259,17 +298,19 @@ function lista(ctx: Contexto, url: URL): Resposta {
   let desdeMs: number | undefined;
   const desde = q.get("atualizado_desde");
   if (desde) {
-    const ms = interpretarDataHora(desde);
+    const ms = ctx.opcoes.atualizadoDesdeEstrito ? interpretarDataHoraEstrita(desde) : interpretarDataHora(desde);
     if (ms === null) return erro(400, "parametro_invalido", "Valor inválido para atualizado_desde.");
     desdeMs = ms;
   }
-  const filtrados = ctx.sim.consultar({
-    ordenar: ordenar as Ordenacao,
-    ...(q.get("busca") ? { busca: q.get("busca") as string } : {}),
-    ...(q.get("status") ? { status: q.get("status") as string } : {}),
-    ...(q.get("uf_destino") ? { uf: q.get("uf_destino") as string } : {}),
-    ...(desdeMs !== undefined ? { desdeMs } : {}),
-  });
+  const filtrados = vazio
+    ? []
+    : ctx.sim.consultar({
+        ordenar: ordenar as Ordenacao,
+        ...(q.get("busca") ? { busca: q.get("busca") as string } : {}),
+        ...(q.get("status") ? { status: q.get("status") as string } : {}),
+        ...(q.get("uf_destino") ? { uf: q.get("uf_destino") as string } : {}),
+        ...(desdeMs !== undefined ? { desdeMs } : {}),
+      });
   const extra = campoExtraDe(ctx, "lista");
   const inicio = (pagina - 1) * porPagina;
   return {
@@ -284,8 +325,8 @@ function lista(ctx: Contexto, url: URL): Resposta {
   };
 }
 
-function detalhe(ctx: Contexto, codigo: string): Resposta {
-  const r = ctx.sim.obter(codigo);
+function detalhe(ctx: Contexto, codigo: string, vazio: boolean): Resposta {
+  const r = vazio ? undefined : ctx.sim.obter(codigo);
   if (!r) return erro(404, "nao_encontrado", "Entrega não encontrada.");
   return { status: 200, corpo: serializarDetalhe(r, campoExtraDe(ctx, "detalhe")) };
 }
@@ -295,7 +336,6 @@ function detalhe(ctx: Contexto, codigo: string): Resposta {
 // ---------------------------------------------------------------------------
 
 async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  ctx.sincronizar();
   const textoCorpo = await lerCorpo(req);
   const rota = resolverRota(url.pathname.slice(PREFIXO_API.length));
   const chave = rota?.chave ?? null;
@@ -316,17 +356,24 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
   if (lento) await dormir(lento.ms ?? 1000);
 
   const cabecalhos: Record<string, string | string[]> = {};
+  let resetV2: number | undefined;
   if (rota.v2) {
     const l = ctx.limiteApi.registrar(req.socket.remoteAddress ?? "?");
     cabecalhos["X-RateLimit-Limit"] = String(l.limite);
     cabecalhos["X-RateLimit-Remaining"] = String(l.restante);
     cabecalhos["X-RateLimit-Reset"] = String(l.resetSegundos);
+    resetV2 = l.resetSegundos;
     if (!l.permitido) {
+      Object.assign(cabecalhos, retryAfterDe(ctx, l.resetSegundos));
       return enviar(res, erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos));
     }
   }
   if (ctx.falhas.consultar("erro_429", rota.chave)) {
     const login = rota.chave === "login";
+    Object.assign(
+      cabecalhos,
+      retryAfterDe(ctx, resetV2 ?? (login ? ctx.limiteLogin.config.janelaMs : ctx.limiteApi.config.janelaMs) / 1000),
+    );
     return enviar(
       res,
       login
@@ -343,6 +390,16 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
     const token = autorizacao.startsWith("Bearer ") ? autorizacao.slice(7).trim() : undefined;
     const v = ctx.sessoes.verificar(token);
     if (!v.ok) return enviar(res, erro(401, v.erro, MENSAGENS_AUTH[v.erro] as string, cabecalhos));
+  }
+
+  // Estado da conta sobre /v2 (opcional; o real nunca foi visto nesses estados).
+  let vazio = false;
+  if (rota.v2 && ctx.efeitoConta.v2 !== "normal") {
+    const restricao = restricaoDaConta(ctx);
+    if (restricao && ctx.efeitoConta.v2 === "403") {
+      return enviar(res, erro(403, restricao, ERROS_CONTA[restricao], cabecalhos));
+    }
+    vazio = restricao !== null;
   }
 
   const json = jsonDe(textoCorpo);
@@ -366,13 +423,13 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
       r = url.pathname.endsWith("/perfil") ? perfil(ctx, req) : estadoConta(ctx);
       break;
     case "painel":
-      r = { status: 200, corpo: ctx.sim.painel() };
+      r = { status: 200, corpo: ctx.sim.painel(vazio) };
       break;
     case "lista":
-      r = lista(ctx, url);
+      r = lista(ctx, url, vazio);
       break;
     case "detalhe":
-      r = detalhe(ctx, rota.parametro as string);
+      r = detalhe(ctx, rota.parametro as string, vazio);
       break;
     case "envio":
       r = envio(ctx, req, rota.parametro as string);
@@ -423,6 +480,9 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
       amostras,
       entregasPorHora: cfg.entregasPorHora,
       intervaloOcorrenciaMs: cfg.intervaloOcorrenciaMs,
+      empates: cfg.empates,
+      mutacaoAtualizadoEm: cfg.mutacaoAtualizadoEm,
+      atrasoVisibilidadeMs: cfg.atrasoVisibilidadeMs,
     },
     relogio.agoraSim(),
   );
@@ -431,10 +491,16 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
     relogio,
     sim,
     falhas: new Falhas(() => relogio.agora(), cfg.semente + 104729),
-    sessoes: new Sessoes({ ttlTokenMs: cfg.tokenTtlMs, ttlCookieMs: cfg.cookieTtlMs }, () => relogio.agora()),
+    sessoes: new Sessoes(
+      { ttlTokenMs: cfg.tokenTtlMs, ttlCookieMs: cfg.cookieTtlMs, expiracaoCookie: cfg.expiracaoCookie },
+      () => relogio.agora(),
+      () => relogio.agoraSim(),
+    ),
     limiteApi: new Limitador(cfg.limiteRequisicoes, () => relogio.agora()),
     limiteLogin: new Limitador(cfg.limiteLogin, () => relogio.agora()),
     conta: { ...cfg.conta },
+    efeitoConta: { ...cfg.efeitoConta },
+    retryAfter: cfg.retryAfter,
     contadores: {},
     sincronizar: () => sim.avancarAte(relogio.agoraSim()),
   };
@@ -443,7 +509,17 @@ export async function criarPortalFalso(opcoes: OpcoesPortalFalso = {}): Promise<
   const servidor = createServer((req, res) => {
     const inicio = Date.now();
     res.on("close", () => cfg.log?.(`${req.method} ${req.url} -> ${res.statusCode} (${Date.now() - inicio} ms)`));
-    const url = new URL(req.url ?? "/", "http://localhost");
+    // O tempo dos dados avança até agora e o `Date` de TODA resposta (API, controle e front-end) vem
+    // dele, não do relógio do Node: assim o cabeçalho é coerente com `criado_em`/`atualizado_em`.
+    ctx.sincronizar();
+    res.setHeader("Date", new Date(sim.agoraMs).toUTCString());
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      enviar(res, erro(400, "requisicao_invalida", "Endereço inválido."));
+      return;
+    }
     const caminho = url.pathname;
     let tarefa: Promise<void>;
     if (caminho === "/_controle" || caminho.startsWith("/_controle/")) {

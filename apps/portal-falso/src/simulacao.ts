@@ -8,9 +8,11 @@ import {
   darPasso,
   gerarHistorico,
   novaEntrega,
+  novasEntregas,
   registroDeAmostra,
   reservarSegundo,
   sortearIntervalo,
+  sortearTamanhoDaChegada,
   type Amostra,
   type ContextoGeracao,
 } from "./gerador.ts";
@@ -31,7 +33,18 @@ export interface OpcoesSimulacao {
   entregasPorHora: number;
   /** Intervalo entre as ocorrências de uma entrega, [min, max] em ms. */
   intervaloOcorrenciaMs: readonly [number, number];
+  /**
+   * `instavel`: grupos de entregas empatam em `criado_em` e `atualizado_em`, e a ordem de cada grupo
+   * muda a cada consulta. Padrão `nenhum`.
+   */
+  empates?: "nenhum" | "instavel";
+  /** Valor padrão de `atualizado_em` nas ocorrências retroativa e futura. Padrão `i4`. */
+  mutacaoAtualizadoEm?: "i4" | "agora";
+  /** Atraso padrão da mutação `atraso_visibilidade`, em ms. Padrão 30 s. */
+  atrasoVisibilidadeMs?: number;
 }
+
+export type VarianteAtualizado = "i4" | "agora";
 
 /** Erro de uso da simulação/controle, com o status HTTP correspondente. */
 export class ErroControle extends Error {
@@ -62,6 +75,31 @@ export interface Filtros {
   ordenar: Ordenacao;
 }
 
+/** Uma ocorrência que já aconteceu mas ainda não aparece (mutação `atraso_visibilidade`). */
+interface Pendente {
+  /** Id da mutação que a criou. */
+  id: number;
+  codigo: string;
+  tipo: string;
+  ocorridoMs: number;
+  visivelEm: number;
+}
+
+/** Ordem da última consulta e a base do embaralhamento dos empates. */
+const SALTO_SEMENTE_EMPATES = 104_729;
+
+/** Chaves de `por_status` no painel real (`amostras-api/painel_resumo.json`), na ordem em que ele as devolve. */
+const STATUS_DO_PAINEL = [
+  "em_transferencia",
+  "cancelada",
+  "entregue",
+  "ocorrencia",
+  "aguardando_coleta",
+  "devolvida",
+  "coletada",
+  "em_rota_entrega",
+] as const;
+
 function normalizar(texto: string): string {
   return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
@@ -75,6 +113,13 @@ export class Simulacao {
   readonly #rngMutacoes: Rng;
   readonly #taxaMediaMs: number;
   readonly #desfazer = new Map<number, Desfazer>();
+  readonly #pendentes: Pendente[] = [];
+  readonly #semente: number;
+  readonly #empatesInstaveis: boolean;
+  readonly #variante: VarianteAtualizado;
+  readonly #atrasoPadraoMs: number;
+  /** Quantas consultas já embaralharam empates: o "contador por requisição" do embaralhamento. */
+  #consultas = 0;
   #seq = 0;
   #idMutacao = 0;
   #proximaChegada: number;
@@ -83,11 +128,16 @@ export class Simulacao {
   constructor(opcoes: OpcoesSimulacao, agoraMs: number) {
     this.#ate = agoraMs;
     this.#rngMutacoes = new Rng(opcoes.semente + 7919);
+    this.#semente = opcoes.semente;
+    this.#empatesInstaveis = opcoes.empates === "instavel";
+    this.#variante = opcoes.mutacaoAtualizadoEm ?? "i4";
+    this.#atrasoPadraoMs = opcoes.atrasoVisibilidadeMs ?? 30_000;
     this.#ctx = {
       rng: new Rng(opcoes.semente),
       proximaSeq: () => ++this.#seq,
       segundosUsados: new Set<number>(),
       intervaloMs: opcoes.intervaloOcorrenciaMs,
+      empates: this.#empatesInstaveis,
     };
     for (const a of opcoes.amostras) this.#adicionar(registroDeAmostra(this.#ctx, a, agoraMs));
     for (const r of gerarHistorico(this.#ctx, { total: opcoes.totalGeradas, agoraMs, dias: opcoes.dias })) {
@@ -120,7 +170,10 @@ export class Simulacao {
   // O tempo passa
   // -------------------------------------------------------------------------
 
-  /** Processa, em ordem cronológica, tudo o que acontece até `alvoMs`: ocorrências e entregas novas. */
+  /**
+   * Processa, em ordem cronológica, tudo o que acontece até `alvoMs`: ocorrências, entregas novas
+   * (ou grupos de empate) e ocorrências que ficam visíveis depois de um atraso.
+   */
   avancarAte(alvoMs: number): void {
     if (alvoMs <= this.#ate) return;
     for (;;) {
@@ -132,16 +185,36 @@ export class Simulacao {
           quem = r;
         }
       }
+      let pendente: Pendente | null = null;
+      for (const p of this.#pendentes) {
+        if (p.visivelEm < t) {
+          t = p.visivelEm;
+          quem = null;
+          pendente = p;
+        }
+      }
       if (t > alvoMs) break;
-      if (quem) {
+      if (pendente) {
+        this.#revelar(pendente);
+      } else if (quem) {
         darPasso(this.#ctx, quem);
         this.#sincronizarAtivo(quem);
       } else {
-        this.#adicionar(novaEntrega(this.#ctx, reservarSegundo(this.#ctx, t)));
+        const tamanho = sortearTamanhoDaChegada(this.#ctx);
+        for (const r of novasEntregas(this.#ctx, reservarSegundo(this.#ctx, t), tamanho)) this.#adicionar(r);
         this.#proximaChegada = this.#sortearChegada(t);
       }
     }
     this.#ate = alvoMs;
+  }
+
+  /** A ocorrência atrasada passa a aparecer: entra com o `ocorrido_em` (e `atualizado_em`) de quando aconteceu. */
+  #revelar(p: Pendente): void {
+    this.#pendentes.splice(this.#pendentes.indexOf(p), 1);
+    const r = this.registros.get(p.codigo);
+    if (!r) return;
+    aplicarOcorrencia(r, p.tipo, p.ocorridoMs, this.#ctx.proximaSeq());
+    this.#sincronizarAtivo(r);
   }
 
   /** Registra uma entrega nova agora, sem esperar o ritmo da simulação. */
@@ -177,17 +250,40 @@ export class Simulacao {
       atualizado_em: (a, b) => a.atualizadoMs - b.atualizadoMs || a.seqAtualizacao - b.seqAtualizacao,
     };
     itens = itens.sort(comparar[f.ordenar]);
+    if (this.#empatesInstaveis) this.#embaralharEmpates(itens, f.ordenar === "-criado_em" ? (r) => r.criadoMs : (r) => r.atualizadoMs);
     return itens;
+  }
+
+  /**
+   * Modo `empates: "instavel"`: dentro de cada grupo com a mesma chave de ordenação, a ordem é
+   * sorteada de novo a cada consulta, de forma determinística (semente + contador de consultas).
+   * É o que um banco sem desempate estável pode fazer entre uma página e a seguinte.
+   */
+  #embaralharEmpates(itens: Registro[], chave: (r: Registro) => number): void {
+    const rng = new Rng((this.#semente + SALTO_SEMENTE_EMPATES + ++this.#consultas * 2_654_435_761) >>> 0);
+    for (let i = 0; i < itens.length; ) {
+      let j = i + 1;
+      while (j < itens.length && chave(itens[j] as Registro) === chave(itens[i] as Registro)) j++;
+      for (let k = j - 1; k > i; k--) {
+        const sorteado = i + Math.floor(rng.proximo() * (k - i + 1));
+        [itens[k], itens[sorteado]] = [itens[sorteado] as Registro, itens[k] as Registro];
+      }
+      i = j;
+    }
   }
 
   obter(codigo: string): Registro | undefined {
     return this.registros.get(codigo);
   }
 
-  /** Painel calculado a partir das entregas (mesmo formato de `PainelResumo`). */
-  painel(): Record<string, unknown> {
+  /**
+   * Painel calculado a partir das entregas (mesmo formato de `PainelResumo`). `vazio` = como se não
+   * houvesse nenhuma entrega (conta encerrada ou não liberada com `efeitoConta.v2 = "vazio"`).
+   */
+  painel(vazio = false): Record<string, unknown> {
     const hoje = formatarData(this.#ate);
-    const por_status: Record<string, number> = {};
+    // As 8 chaves conhecidas sempre aparecem, inclusive as que valem zero (como no painel real).
+    const por_status: Record<string, number> = Object.fromEntries(STATUS_DO_PAINEL.map((st) => [st, 0]));
     const por_uf: Record<string, number> = {};
     const criadasPorDia = new Map<string, number>();
     const entreguesPorDia = new Map<string, number>();
@@ -198,7 +294,7 @@ export class Simulacao {
     let somaDias = 0;
     const transito: readonly string[] = STATUS_EM_TRANSITO;
     const finais: readonly string[] = STATUS_FINAIS;
-    for (const r of this.registros.values()) {
+    for (const r of vazio ? [] : this.registros.values()) {
       por_status[r.status] = (por_status[r.status] ?? 0) + 1;
       const diaCriada = r.criado_em.slice(0, 10);
       criadasPorDia.set(diaCriada, (criadasPorDia.get(diaCriada) ?? 0) + 1);
@@ -296,14 +392,21 @@ export class Simulacao {
 
   /**
    * Ocorrência com data fora de ordem. `retroativoMs`: fica esse tempo ANTES da última ocorrência
-   * existente (quebra a ordem cronológica). `futuroMs`: fica esse tempo DEPOIS de agora.
-   * Em ambos, `atualizado_em` vira "agora" (a mudança é visível ao incremental) e deixa de ser
-   * igual ao `ocorrido_em` da última ocorrência.
+   * existente (quebra a ordem cronológica, I3). `futuroMs`: fica esse tempo DEPOIS de agora.
+   *
+   * `atualizado_em` depende da `variante` (padrão: a opção `mutacaoAtualizadoEm`):
+   * - `i4`: igual ao `ocorrido_em` da nova última ocorrência, como em 62 de 62 entregas reais.
+   *   A retroativa leva `atualizado_em` para ABAIXO do que já foi visto (o incremental, que lê
+   *   `atualizado_desde = marca - margem`, só a vê se a margem cobrir o recuo); a futura leva
+   *   `atualizado_em` para o FUTURO (o coletor deve limitar a marca pelo cabeçalho `Date`);
+   * - `agora`: `atualizado_em` = agora, visível ao incremental, mas quebra a I4.
    */
   ocorrenciaComData(
     acao: "ocorrencia_retroativa" | "ocorrencia_futura",
-    p: { codigo?: string; tipo?: string; retroativoMs?: number; futuroMs?: number } = {},
+    p: { codigo?: string; tipo?: string; retroativoMs?: number; futuroMs?: number; variante?: VarianteAtualizado } = {},
   ): Mutacao {
+    const variante = p.variante ?? this.#variante;
+    if (variante !== "i4" && variante !== "agora") throw new ErroControle(400, `Variante inválida: ${String(variante)}.`);
     const r = this.#escolher(p.codigo, true);
     const m = this.#guardar(acao, r);
     const ultima = r.ocorrencias[r.ocorrencias.length - 1];
@@ -313,11 +416,37 @@ export class Simulacao {
     let tipo = p.tipo;
     if (tipo === undefined) tipo = r.plano.shift() ?? "nova_tentativa";
     else if (r.plano[0] === tipo) r.plano.shift();
-    aplicarOcorrencia(r, tipo, ocorridoMs, this.#ctx.proximaSeq(), { atualizadoMs: this.#ate });
+    aplicarOcorrencia(r, tipo, ocorridoMs, this.#ctx.proximaSeq(), variante === "agora" ? { atualizadoMs: this.#ate } : {});
     r.proximaEm =
       r.plano.length > 0 ? Math.max(r.proximaEm ?? 0, ocorridoMs + sortearIntervalo(this.#ctx), this.#ate) : null;
     this.#sincronizarAtivo(r);
-    m.detalhe = { tipo, ocorrido_em: formatarDataHora(ocorridoMs) };
+    m.detalhe = { tipo, ocorrido_em: formatarDataHora(ocorridoMs), atualizado_em: r.atualizado_em, variante };
+    return this.#publica(m);
+  }
+
+  /**
+   * Atraso de visibilidade: a ocorrência acontece agora (`ocorrido_em` = agora, e `atualizado_em`
+   * igual, pela I4), mas a entrega só a mostra, na lista, no detalhe e no painel, `atrasoMs` depois
+   * (padrão: a opção `atrasoVisibilidadeMs`, 30 s). Quando aparece, `atualizado_em` já ficou para
+   * trás: um coletor que avançou a marca do incremental nesse meio-tempo a perde, a menos que a
+   * margem de sobreposição cubra o atraso. É o `buscado_em - atualizado_em` do plano.
+   * Precisa de tempo dos dados andando (`controle.avancar` no modo manual) para a ocorrência aparecer.
+   */
+  atrasoVisibilidade(p: { codigo?: string; tipo?: string; atrasoMs?: number } = {}): Mutacao {
+    const atrasoMs = p.atrasoMs ?? this.#atrasoPadraoMs;
+    if (!Number.isFinite(atrasoMs) || atrasoMs < 0) throw new ErroControle(400, "atrasoMs precisa ser um número >= 0.");
+    const r = this.#escolher(p.codigo, true);
+    const m = this.#guardar("atraso_visibilidade", r);
+    const ocorridoMs = Math.floor(this.#ate / 1000) * 1000;
+    let tipo = p.tipo;
+    if (tipo === undefined) tipo = r.plano.shift() ?? "nova_tentativa";
+    else if (r.plano[0] === tipo) r.plano.shift();
+    const visivelEm = ocorridoMs + atrasoMs;
+    // A entrega não anda sozinha enquanto a ocorrência não aparece.
+    if (r.plano.length > 0) r.proximaEm = Math.max(r.proximaEm ?? 0, visivelEm + sortearIntervalo(this.#ctx));
+    this.#pendentes.push({ id: m.id, codigo: r.codigo_rastreio, tipo, ocorridoMs, visivelEm });
+    m.detalhe = { tipo, ocorrido_em: formatarDataHora(ocorridoMs), visivel_em: formatarDataHora(visivelEm), atrasoMs };
+    if (atrasoMs === 0) this.#revelar(this.#pendentes[this.#pendentes.length - 1] as Pendente);
     return this.#publica(m);
   }
 
@@ -354,12 +483,24 @@ export class Simulacao {
     return this.#publica(m);
   }
 
-  /** Desfaz uma mudança de dados (volta a entrega ao estado em que estava antes dela). */
+  /**
+   * Desfaz uma mudança de dados: a entrega volta ao estado em que estava antes dela, **mas com
+   * `atualizado_em` igual ao horário do desfazer** (e não o antigo). O motivo: restaurar o
+   * `atualizado_em` antigo faria o dado mudar sem avançar a marca do incremental, uma regressão
+   * silenciosa que o coletor nunca veria. Efeito colateral: a I4 deixa de valer para a entrega
+   * restaurada (`atualizado_em` passa a ser maior que o `ocorrido_em` da última ocorrência).
+   * Se a entrega estava em andamento, o próximo passo nunca fica no passado.
+   */
   desfazer(id: number): Mutacao {
     const m = this.#desfazer.get(id);
     if (!m) throw new ErroControle(404, `Mudança ${id} não existe ou já foi desfeita.`);
     this.#desfazer.delete(id);
+    for (let i = this.#pendentes.length - 1; i >= 0; i--) if (this.#pendentes[i]?.id === id) this.#pendentes.splice(i, 1);
     const r = structuredClone(m.antes);
+    r.atualizado_em = formatarDataHora(this.#ate);
+    r.atualizadoMs = Math.floor(this.#ate / 1000) * 1000;
+    r.seqAtualizacao = this.#ctx.proximaSeq();
+    if (r.proximaEm !== null) r.proximaEm = Math.max(r.proximaEm, this.#ate);
     this.registros.set(r.codigo_rastreio, r);
     for (const antigo of this.#ativos) if (antigo.codigo_rastreio === r.codigo_rastreio) this.#ativos.delete(antigo);
     this.#sincronizarAtivo(r);
