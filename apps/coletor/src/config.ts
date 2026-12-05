@@ -7,8 +7,11 @@
  *   TIMEOUT_AUTH_MS   prazo do login e da renovação (padrão 30000)
  *   LOGINS_POR_HORA   orçamento de logins (padrão 5)
  *   MODO_COLETOR      demo (incremental a cada 5–10 s) ou repouso (30–60 s); padrão demo
+ *   INCREMENTAL_DEMO_S, INCREMENTAL_REPOUSO_S  faixas "mín-máx" em segundos (politica-incremental.ts)
  *   MARGEM_INCREMENTAL_S  sobreposição do incremental (padrão 300; calibrada na etapa 8)
  */
+
+import { faixasDoAmbiente, type FaixasRitmo } from "./politica-incremental.ts";
 
 export interface Config {
   /** URL normalizada (sem barra final), ou `null` se ausente ou inválida. */
@@ -24,6 +27,8 @@ export interface Config {
   modo: "demo" | "repouso";
   /** Sobreposição do incremental: lê desde `marca − margem`. */
   margemIncrementalMs: number;
+  /** Faixas do intervalo do incremental por modo. */
+  faixasIncremental: FaixasRitmo;
 }
 
 /**
@@ -64,5 +69,6 @@ export function lerConfig(env: NodeJS.ProcessEnv = process.env): Config {
     loginsPorHora: numero(env.LOGINS_POR_HORA, 5),
     modo: env.MODO_COLETOR === "repouso" ? "repouso" : "demo",
     margemIncrementalMs: numero(env.MARGEM_INCREMENTAL_S, 300) * 1000,
+    faixasIncremental: faixasDoAmbiente(env),
   };
 }

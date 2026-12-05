@@ -59,6 +59,10 @@ async function cenario(
   } catch (e) {
     // Para diagnosticar: o fim do log do coletor.
     console.log(amb.log.linhas.filter((l) => !/\[detalhes\] \d/.test(l)).slice(-40).join("\n"));
+    const atividade = await amb.banco.sql`
+      select pid, state, wait_event_type, wait_event, left(query, 120) as query, now() - query_start as ha
+      from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()`.catch(() => []);
+    console.log("pg_stat_activity:", JSON.stringify(atividade, null, 1));
     throw e;
   } finally {
     await c.parar();

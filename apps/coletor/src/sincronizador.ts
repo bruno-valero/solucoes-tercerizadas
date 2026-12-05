@@ -26,12 +26,18 @@ import { enfileirar, Fila, type ItemFila, type OpcoesFila, type PedidoDetalhe } 
 import type { Log } from "./log.ts";
 import type { Portal } from "./portal.ts";
 import { gravarDaLista, gravarDetalhe, type ResultadoLista } from "./repositorio.ts";
+import { FAIXAS_PADRAO, proximoIntervalo, type FaixasRitmo, type ModoRitmo } from "./politica-incremental.ts";
 import { duracao } from "./tempo.ts";
 
 export interface OpcoesSincronizador {
-  /** Intervalo do incremental, [mín, máx] ms com jitter. Padrão demo 5–10 s; repouso 30–60 s. */
+  /**
+   * Faixa fixa [mín, máx] ms para o intervalo do incremental (testes). Sem ela, vale a política
+   * `proximoIntervalo` (politica-incremental.ts) com `faixas` e `modo`.
+   */
   incrementalMs?: [number, number];
-  modo?: "demo" | "repouso";
+  modo?: ModoRitmo;
+  /** Faixas da política por modo (padrão: plano, ou INCREMENTAL_DEMO_S / INCREMENTAL_REPOUSO_S). */
+  faixas?: FaixasRitmo;
   /** Sobreposição do incremental. Padrão 5 min. */
   margemMs?: number;
   /** `por_pagina` pedido (o portal recorta em silêncio; vale o devolvido). Padrão 50. */
@@ -65,7 +71,11 @@ export class Sincronizador {
   readonly #portal: Portal;
   readonly #log: Log;
   readonly #fila: Fila;
-  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo">>;
+  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "faixas">>;
+  readonly #modo: ModoRitmo;
+  readonly #faixas: FaixasRitmo;
+  /** Quando o incremental viu a última mudança (entrada da política de ritmo). */
+  #ultimaMudancaEm: number | null = null;
   readonly #aoConcluirCarga: () => Promise<void>;
   #c: EstadoCarga = { concluida: false, offset: 0, totalInicial: null, iniciadaEm: null, complementar: false, varreduraId: 0, marca: null };
   #porPagina: number;
@@ -79,6 +89,7 @@ export class Sincronizador {
   #filaTinhaItens = false;
   #avisouFuturo = false;
   #complementares = 0;
+  #vaziaAvisada = 0;
 
   constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => Promise<void>, opcoes: OpcoesSincronizador = {}) {
     this.#sql = sql;
@@ -86,9 +97,12 @@ export class Sincronizador {
     this.#log = log;
     this.#aoConcluirCarga = aoConcluirCarga;
     this.#fila = new Fila(sql, opcoes.fila);
-    const repouso = opcoes.modo === "repouso";
+    this.#modo = opcoes.modo ?? "demo";
+    this.#faixas = opcoes.incrementalMs
+      ? { demo: opcoes.incrementalMs, repouso: opcoes.incrementalMs }
+      : (opcoes.faixas ?? FAIXAS_PADRAO);
     this.#o = {
-      incrementalMs: opcoes.incrementalMs ?? (repouso ? [30_000, 60_000] : [5_000, 10_000]),
+      incrementalMs: this.#faixas[this.#modo],
       margemMs: opcoes.margemMs ?? 300_000,
       porPagina: opcoes.porPagina ?? 50,
       progressoMs: opcoes.progressoMs ?? 10_000,
@@ -153,8 +167,11 @@ export class Sincronizador {
 
     // Ocioso: avisa uma vez que a fila esvaziou e espera o que vencer primeiro.
     const { pendentes, esgotadas } = await this.#fila.contar();
-    if (pendentes === 0 && this.#filaTinhaItens) {
+    // Só depois de um lote relevante (a carga, ou 20+ detalhes desde o último aviso): mudanças
+    // avulsas do incremental não poluem o log da demo.
+    if (pendentes === 0 && this.#filaTinhaItens && (this.#vaziaAvisada === 0 || this.#detalhesFeitos - this.#vaziaAvisada >= 20)) {
       this.#filaTinhaItens = false;
+      this.#vaziaAvisada = this.#detalhesFeitos;
       const decorrido = this.#inicioDetalhesMs ? ` em ${duracao(Date.now() - this.#inicioDetalhesMs)}` : "";
       this.#log("detalhes", `fila vazia: históricos em dia (${fmt(this.#detalhesFeitos)} buscados${decorrido}${esgotadas ? `; ${esgotadas} esgotados` : ""})`);
     }
@@ -191,7 +208,7 @@ export class Sincronizador {
       // Relógio do portal: a marca do incremental começa aqui, para ele cobrir o que mudar durante a carga.
       this.#c.iniciadaEm = new Date(r.dataPortalMs ?? r.recebidaEmMs);
       this.#c.marca ??= this.#c.iniciadaEm.getTime();
-      this.#proximoIncremental = Date.now() + this.#o.incrementalMs[0];
+      this.#proximoIncremental = Date.now() + this.#intervaloIncremental();
     }
     const resultados = await this.#gravarPagina(itens, this.#c.varreduraId, (res) =>
       res.regressao
@@ -353,9 +370,16 @@ export class Sincronizador {
   // Incremental
   // -------------------------------------------------------------------------------------------
 
+  /** Intervalo até o próximo ciclo, pela política pura (o relógio e o sorteio são daqui). */
+  #intervaloIncremental(): number {
+    return proximoIntervalo(
+      { agora: Date.now(), ultimaMudancaEm: this.#ultimaMudancaEm, interfaceAtivaEm: null, modo: this.#modo, sorteio: Math.random() },
+      this.#faixas,
+    );
+  }
+
   async #incremental(): Promise<void> {
-    const [min, max] = this.#o.incrementalMs;
-    this.#proximoIncremental = Date.now() + min + Math.random() * (max - min);
+    this.#proximoIncremental = Date.now() + this.#intervaloIncremental();
     const marca = this.#c.marca as number;
     const desde = marca - this.#o.margemMs;
     const desdeIso = encodeURIComponent(new Date(desde).toISOString());
@@ -400,6 +424,7 @@ export class Sincronizador {
       update estado_coletor set marca_incremental = ${new Date(this.#c.marca as number)}, ultimo_ciclo_em = now(), atualizado_em = now()
       where id = 1`;
     if (mudancas.length > 0) {
+      this.#ultimaMudancaEm = Date.now();
       const lista = mudancas.slice(0, 5).join("; ") + (mudancas.length > 5 ? `; e mais ${mudancas.length - 5}` : "");
       this.#log("incremental", `${mudancas.length} mudança(s)${novas ? ` (${novas} nova(s))` : ""}: ${lista}`);
       this.#filaTinhaItens = true;

@@ -18,6 +18,7 @@ Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SE
 |---|---|
 | `sincronizador.ts` | Escalonador serial e o trabalho: fase A, fila de detalhes (fase B), incremental, logs de progresso |
 | `repositorio.ts` | Upsert da lista e gravação do detalhe (histórico por inteiro), validação campo a campo, alertas de fidelidade |
+| `politica-incremental.ts` | Intervalo do próximo ciclo do incremental (função pura, testada sozinha) |
 | `fila.ts` | `fila_detalhes`: dedupe, LEAST, versão, backoff por item, `esgotada` |
 | `principal.ts` | Ponto de entrada: config, banco, sinais (encerramento gracioso), reinicia o laço se a partida falhar |
 | `coletor.ts` | Laço: configuração → lock → identidade → sessão → conta → ciclo; decide o modo diante de cada erro |
@@ -46,7 +47,9 @@ O processo nunca sai por causa do portal: sair faria o Compose reiniciá-lo em l
 
 ## Sincronização
 
-O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental (5–10 s; 30–60 s em `MODO_COLETOR=repouso`) > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4).
+O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4).
+
+O intervalo entre ciclos do incremental vem de uma política pura e isolada, `proximoIntervalo` em `politica-incremental.ts`: hoje 5–10 s (`demo`) ou 30–60 s (`MODO_COLETOR=repouso`), configuráveis por `INCREMENTAL_DEMO_S`/`INCREMENTAL_REPOUSO_S` ("mín-máx"). Ela já recebe a última mudança e a atividade da interface, mas ainda não as usa (ritmo adaptativo em discussão).
 
 - **Fase A:** `ordenar=-criado_em`, `por_pagina` devolvido, offset persistido (o reinício retoma dele), `visto_varredura` em cada entrega. Ao fim, **autoverificação**: códigos distintos vistos ≥ `total`; faltando, uma passada complementar; ainda faltando, alerta (a reconciliação completa).
 - **Fila (fase B):** não finais na prioridade 2, finais na 3, mais recentes primeiro. 404 = candidata a ausente (decisão da reconciliação). Falha do portal inteiro adia sem gastar tentativa; falha do item conta (6 tentativas → `esgotada`).

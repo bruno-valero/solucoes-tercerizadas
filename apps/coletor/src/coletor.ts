@@ -168,6 +168,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
     await sessao.carregar();
     const sinc = new Sincronizador(sql, portal, log, () => estado.definirModo("operando", null), {
       modo: config.modo,
+      faixas: config.faixasIncremental,
       margemMs: config.margemIncrementalMs,
       ociosoMaxMs: iv.cicloMs,
       ...o.sincronizador,
