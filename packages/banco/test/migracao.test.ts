@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { after, before, describe, it } from "node:test";
 import { criarBancoVazio, encerrarBancos, PULAR, rodarMigrador, type BancoTeste } from "./apoio.ts";
 
@@ -39,7 +39,8 @@ describe("banco: migração e schema", { skip: PULAR }, () => {
 
     const segunda = await rodarMigrador(b.url);
     assert.equal(segunda.codigo, 0, segunda.saida);
-    assert.match(segunda.saida, /nada a aplicar \(2 já aplicadas\)/);
+    const migracoes = (await readdir(new URL("../migracoes/", import.meta.url))).filter((n) => /^\d{4}_.+\.sql$/.test(n));
+    assert.match(segunda.saida, new RegExp(`nada a aplicar \\(${migracoes.length} já aplicadas\\)`));
 
     const tabelas = await b.sql<{ t: string }[]>`
       select table_name as t from information_schema.tables where table_schema = 'public' order by 1`;
