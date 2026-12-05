@@ -462,9 +462,18 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
     case "conta":
       r = url.pathname.endsWith("/perfil") ? perfil(ctx, req) : estadoConta(ctx);
       break;
-    case "painel":
-      r = { status: 200, corpo: ctx.sim.painel(vazio) };
+    case "painel": {
+      const corpo = ctx.sim.painel(vazio);
+      // Falha `painel_divergente`: a contagem de um status no painel deixa de bater com a lista.
+      const div = ctx.falhas.consultar("painel_divergente", "painel");
+      if (div) {
+        const porStatus = corpo.por_status as Record<string, number>;
+        const st = div.status ?? "entregue";
+        porStatus[st] = Math.max(0, (porStatus[st] ?? 0) + (div.delta ?? 1));
+      }
+      r = { status: 200, corpo };
       break;
+    }
     case "lista":
       r = lista(ctx, url, vazio);
       break;

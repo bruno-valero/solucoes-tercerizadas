@@ -302,6 +302,47 @@ describe("mudanças nos dados", () => {
     ctl.dados.desfazerTodas();
   });
 
+  it("ocorrencia_no_meio: insere entre duas ocorrências; a lista e o atualizado_em não mudam, só o detalhe", async () => {
+    await renovar();
+    const alvo = (ctl.entregas() as any[]).find((e) => e.ocorrencias.length >= 3);
+    const resumoAntes = (await c.get(`/api/_/v2/entregas?busca=${alvo.codigo_rastreio}`, token)).corpo.itens[0];
+    const m = ctl.dados.ocorrenciaNoMeio({ codigo: alvo.codigo_rastreio });
+    assert.equal(m.acao, "ocorrencia_no_meio");
+    const d = (await c.get(`/api/_/v2/entregas/${alvo.codigo_rastreio}`, token)).corpo;
+    assert.ok(EntregaDetalhe.safeParse(d).success);
+    assert.equal(d.ocorrencias.length, alvo.ocorrencias.length + 1);
+    const n = alvo.ocorrencias.length;
+    // Por padrão, entre a penúltima e a última: a última continua a mesma.
+    assert.deepEqual(d.ocorrencias.at(-1), alvo.ocorrencias.at(-1));
+    assert.deepEqual(d.ocorrencias.slice(0, n - 1), alvo.ocorrencias.slice(0, n - 1));
+    const nova = d.ocorrencias[n - 1];
+    assert.ok(Date.parse(nova.ocorrido_em) >= Date.parse(alvo.ocorrencias[n - 2].ocorrido_em));
+    assert.ok(Date.parse(nova.ocorrido_em) <= Date.parse(alvo.ocorrencias[n - 1].ocorrido_em));
+    assert.equal(d.atualizado_em, alvo.atualizado_em, "atualizado_em não muda");
+    assert.equal(d.status, alvo.status);
+    const resumoDepois = (await c.get(`/api/_/v2/entregas?busca=${alvo.codigo_rastreio}`, token)).corpo.itens[0];
+    assert.deepEqual(resumoDepois, resumoAntes, "a lista não muda (I4)");
+    assert.deepEqual(violacoes(d), violacoes(alvo), "nenhuma invariante de I3 a I7 nova quebrada");
+    ctl.dados.desfazer(m.id);
+    // Posição explícita (logo depois do registro) e recusas.
+    const m2 = ctl.dados.ocorrenciaNoMeio({ codigo: alvo.codigo_rastreio, apos: 0, tipo: "avaria" });
+    assert.equal((ctl.entrega(alvo.codigo_rastreio) as any).ocorrencias[1].tipo, "avaria");
+    ctl.dados.desfazer(m2.id);
+    assert.throws(() => ctl.dados.ocorrenciaNoMeio({ codigo: alvo.codigo_rastreio, apos: 99 }), /apos precisa/);
+    const unica = (ctl.entregas() as any[]).find((e) => e.ocorrencias.length === 1);
+    if (unica) assert.throws(() => ctl.dados.ocorrenciaNoMeio({ codigo: unica.codigo_rastreio }), /menos de duas/);
+  });
+
+  it("painel_divergente: o painel soma delta a um status; lista e detalhe não mudam", async () => {
+    await renovar();
+    const antes = (await c.get("/api/_/v2/painel/resumo", token)).corpo.por_status;
+    ctl.falhas.ativar("painel_divergente", { status: "cancelada", delta: 2, requisicoes: 1 });
+    const depois = (await c.get("/api/_/v2/painel/resumo", token)).corpo.por_status;
+    assert.equal(depois.cancelada, antes.cancelada + 2);
+    assert.equal(depois.entregue, antes.entregue);
+    assert.deepEqual((await c.get("/api/_/v2/painel/resumo", token)).corpo.por_status, antes, "esgotou");
+  });
+
   it("mudanca_silenciosa aceita caminho aninhado, valor explícito e recusa campo inexistente", () => {
     const alvo = (ctl.entregas() as any[])[0];
     ctl.dados.mudancaSilenciosa({ codigo: alvo.codigo_rastreio, campo: "destinatario.nome", valor: "Outro Nome" });
@@ -396,6 +437,7 @@ describe("rotas HTTP /_controle", () => {
     assert.equal((await pedir("POST", "/dados/ocorrencia_retroativa")).status, 200);
     assert.equal((await pedir("POST", "/dados/ocorrencia_futura")).status, 200);
     assert.equal((await pedir("POST", "/dados/mudanca_silenciosa")).status, 200);
+    assert.equal((await pedir("POST", "/dados/ocorrencia_no_meio")).status, 200);
     assert.equal((await pedir("POST", "/dados/criar_entrega")).status, 200);
     assert.equal((await pedir("POST", "/dados/desfazer")).status, 200);
     assert.equal(ctl.estado().mudancas.length, 0);

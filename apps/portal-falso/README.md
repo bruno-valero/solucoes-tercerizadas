@@ -43,7 +43,10 @@ Programático (`portal.controle.falhas.ativar(nome, opcoes)`) ou HTTP (`POST /_c
 | `cliente_nao_suportado` | toda requisição afetada responde `400 cliente_nao_suportado`, mesmo com o `X-RC-Client` certo (simula a exigência de outro cliente) |
 | `envelope_sem_itens` | a lista responde 200 sem `itens` e sem `total` (mantém `pagina`, `por_pagina`, `total_paginas`) |
 | `descontinuacao` | as respostas da rota alvo ganham `Deprecation` e `Sunset` e seguem funcionando. Opções `deprecation` (padrão `true`) e `sunset` (padrão `Thu, 31 Dec 2026 23:59:59 GMT`) |
+| `painel_divergente` | `/v2/painel/resumo` soma `delta` (padrão 1) à contagem de `status` (padrão `entregue`) em `por_status`; lista e detalhe não mudam (testa a conferência I10 da reconciliação) |
 | `json_truncado`, `latencia`, `campo_novo` | corpo cortado, atraso e campo novo nas entregas |
+
+Mudanças nos dados (`POST /_controle/dados/{acao}`, desfeitas com `/_controle/dados/desfazer`): `status_novo`, `remover_entrega`, `ocorrencia_retroativa`, `ocorrencia_futura`, `atraso_visibilidade`, `mudanca_silenciosa`, `criar_entrega` e `ocorrencia_no_meio` (insere uma ocorrência entre duas existentes, por padrão entre a penúltima e a última, sem mudar a última nem `atualizado_em`: a lista fica igual e só a releitura do detalhe a vê; opções `codigo`, `tipo`, `apos`).
 
 ## Janela de limite variável
 

@@ -17,6 +17,7 @@ export const NOMES_FALHAS = [
   "cliente_nao_suportado",
   "envelope_sem_itens",
   "descontinuacao",
+  "painel_divergente",
 ] as const;
 export type NomeFalha = (typeof NOMES_FALHAS)[number];
 
@@ -47,6 +48,10 @@ export interface OpcoesFalha {
   valor?: unknown;
   /** `descontinuacao`: valor do cabeçalho `Deprecation` (padrão `true`). */
   deprecation?: string;
+  /** `painel_divergente`: status cuja contagem o painel distorce (padrão `entregue`). */
+  status?: string;
+  /** `painel_divergente`: quanto somar à contagem (padrão 1; pode ser negativo, nunca abaixo de 0). */
+  delta?: number;
   /** `descontinuacao`: valor do cabeçalho `Sunset`, uma data HTTP (padrão `Thu, 31 Dec 2026 23:59:59 GMT`). */
   sunset?: string;
 }

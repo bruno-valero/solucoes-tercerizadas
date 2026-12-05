@@ -21,9 +21,12 @@
  *   POST   /_controle/sessoes/invalidar       { manterTokens? }
  *   POST   /_controle/dados/{acao}            status_novo | remover_entrega | ocorrencia_retroativa |
  *                                             ocorrencia_futura | atraso_visibilidade | mudanca_silenciosa |
- *                                             criar_entrega
- *                                             (ocorrencia_*: { variante?: "i4" | "agora" };
- *                                              atraso_visibilidade: { atrasoMs? })
+ *                                             ocorrencia_no_meio | criar_entrega
+ *                                             (ocorrencia_retroativa/futura: { variante?: "i4" | "agora" };
+ *                                              atraso_visibilidade: { atrasoMs? };
+ *                                              ocorrencia_no_meio: { codigo?, tipo?, apos? }: insere uma
+ *                                              ocorrência entre duas existentes, sem mudar a última nem
+ *                                              `atualizado_em`; a lista não muda, só o detalhe)
  *   POST   /_controle/dados/desfazer          { id? }  (sem id, desfaz todas). A entrega volta com
  *                                             `atualizado_em` = horário do desfazer (veja `Simulacao.desfazer`).
  *
@@ -43,6 +46,8 @@
  *   - descontinuacao: as respostas da rota alvo ganham `Deprecation` e `Sunset` (`deprecation` e `sunset`
  *     nas opções; padrão `true` e `Thu, 31 Dec 2026 23:59:59 GMT`) e seguem funcionando. HIPÓTESE: o real
  *     nunca mandou esses cabeçalhos (a sonda de versões não viu nenhum).
+ *   - painel_divergente: `/v2/painel/resumo` soma `delta` (padrão 1) à contagem de `status` (padrão
+ *     `entregue`) em `por_status`; a lista e o detalhe não mudam. Para testar a conferência com o painel (I10).
  *   - json_truncado, latencia, campo_novo: veja `falhas.ts`.
  */
 import type { Contexto } from "./contexto.ts";
@@ -111,6 +116,7 @@ export interface Controle {
     ocorrenciaFutura(p?: { codigo?: string; tipo?: string; futuroMs?: number; variante?: VarianteAtualizado }): Mutacao;
     atrasoVisibilidade(p?: { codigo?: string; tipo?: string; atrasoMs?: number }): Mutacao;
     mudancaSilenciosa(p?: { codigo?: string; campo?: string; valor?: unknown }): Mutacao;
+    ocorrenciaNoMeio(p?: { codigo?: string; tipo?: string; apos?: number }): Mutacao;
     desfazer(id: number): Mutacao;
     desfazerTodas(): Mutacao[];
   };
@@ -216,6 +222,7 @@ export function criarControle(ctx: Contexto): Controle {
       ocorrenciaFutura: (p) => (ctx.sincronizar(), sim.ocorrenciaComData("ocorrencia_futura", p)),
       atrasoVisibilidade: (p) => (ctx.sincronizar(), sim.atrasoVisibilidade(p)),
       mudancaSilenciosa: (p) => (ctx.sincronizar(), sim.mudancaSilenciosa(p)),
+      ocorrenciaNoMeio: (p) => (ctx.sincronizar(), sim.ocorrenciaNoMeio(p)),
       desfazer: (id) => sim.desfazer(id),
       desfazerTodas: () => sim.desfazerTodas(),
     },
@@ -283,6 +290,8 @@ export function tratarControleHttp(
           return ok(controle.dados.atrasoVisibilidade(p));
         case "mudanca_silenciosa":
           return ok(controle.dados.mudancaSilenciosa(p));
+        case "ocorrencia_no_meio":
+          return ok(controle.dados.ocorrenciaNoMeio(p));
         case "criar_entrega":
           return ok(controle.criarEntrega());
         case "desfazer":
