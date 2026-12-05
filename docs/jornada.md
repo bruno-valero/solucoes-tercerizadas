@@ -295,3 +295,10 @@ Quatro ideias do candidato, cada uma com a conclusão e o motivo.
     3. API e interface (o antigo ponto de controle 3).
 
     Os revisores recebem o que já foi verificado no Docker, para não repetirem o engano do ponto de controle 1 ("o schema nunca rodou").
+- **Decisão do candidato: monitorar CPU e memória durante os testes.** Pode haver agentes testando em paralelo, ou um único teste muito custoso. Quem roda testes, builds ou simulações longas verifica a memória e a carga antes e durante a execução e, se preciso, pausa ou reduz os recursos, para não travar nem desligar a máquina.
+  - **Conclusão:** virou regra no `CLAUDE.md`, com limites concretos para a máquina (8 núcleos, 16 GB, dividida com containers de outros projetos):
+    - pausar e reduzir abaixo de ~2 GB de memória disponível ou com carga sustentada acima de ~12;
+    - reduzir significa testes com concorrência menor, menos volume no portal falso e nada de builds simultâneos;
+    - parar os próprios processos e containers ociosos, sem mexer nos dos outros;
+    - todo prompt de agente que envolva testes inclui a regra, e o agente informa os picos observados.
+  - **Por quê:** quando a ideia chegou, a carga estava em 13,7, porque um build Docker coincidiu com os testes do agente do coletor. A regra foi repassada a esse agente na hora, e o banco da frente da interface, já ociosa, foi parado.
