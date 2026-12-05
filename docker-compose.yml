@@ -71,6 +71,10 @@ services:
       RC_LOGIN: ${RC_LOGIN:-}
       RC_SENHA: ${RC_SENHA:-}
       MODO_COLETOR: ${MODO_COLETOR:-demo}
+      # Ajustáveis sem mudar o código (vazio = padrão do coletor): ver .env.example.
+      PORTAL_PREFIXO_DADOS: ${PORTAL_PREFIXO_DADOS:-}
+      PORTAL_CLIENTE: ${PORTAL_CLIENTE:-}
+      MARGEM_INCREMENTAL_S: ${MARGEM_INCREMENTAL_S:-}
     depends_on:
       migrar:
         condition: service_completed_successfully
