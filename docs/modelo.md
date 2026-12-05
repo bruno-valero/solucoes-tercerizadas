@@ -109,6 +109,16 @@ Saltos só ocorrem quando um item **sobe**:
 
 Ambos são detectados pela autoverificação (códigos distintos contra `total`) e corrigidos pela reconciliação.
 
+### Ressalvas, provadas nos testes do portal falso (`apps/portal-falso/test/paginacao.test.ts` e `empates.test.ts`)
+
+| Ordenação | Garantia | O que escapa e quem cobre |
+|---|---|---|
+| `-criado_em` (fase A, varredura) | **Total:** `criado_em` nunca muda, então nenhuma entrega existente é pulada | Remoção acima do cursor e empates instáveis → autoverificação contra `total` e reconciliação |
+| `-atualizado_em` (incremental) | Nenhuma entrega **que não mudou** é pulada | Uma entrega ainda não lida que **muda durante a leitura** vai para o topo, já lido, e falta *nesta* passada. Como seu novo `atualizado_em` passa da marca, o **próximo ciclo** do incremental a pega |
+| Qualquer uma | — | **Mudança retroativa:** se `atualizado_em` regride ou cai abaixo de `marca − margem`, o campo deixa de "só crescer". O incremental não a vê; a **reconciliação** (hash da lista) cobre |
+
+O teste com `empates: "instavel"` mostrou saltos em pelo menos 3 de 5 sementes, sempre dentro de grupos empatados. É por isso que a autoverificação e a reconciliação não são opcionais.
+
 **Contraexemplo**, que levou ao princípio: em ordem **crescente**, a entrega atualizada sai do meio e vai para o fim. Todas as seguintes **sobem** uma posição, e a primeira da próxima página é pulada sem nunca ter mudado.
 
 ## 6. Modelo de carga
