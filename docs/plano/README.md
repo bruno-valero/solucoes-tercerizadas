@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 8 — 2026-12-05 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
+Revisão 9 — 2026-12-05 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
 
 ## Contexto e prazos
 
@@ -12,7 +12,7 @@ Tudo deve ser revisado e entendido pelo candidato: na demo, ele precisa explicar
 
 | Arquivo | Conteúdo | Leia quando |
 |---|---|---|
-| [`etapas.md`](etapas.md) | Sequência de etapas por dependência e o estado de cada uma, pontos de controle, orçamento de cargas, caminho mínimo, decisões do candidato | para saber o que já foi feito e o próximo passo |
+| [`etapas.md`](etapas.md) | Sequência de etapas por dependência e o estado de cada uma, revisões a cada entrega, orçamento de cargas, caminho mínimo, decisões do candidato | para saber o que já foi feito, o próximo passo e quando há revisão |
 | [`portal.md`](portal.md) | O que se sabe do portal (validado) e as regras de bom cliente | antes de escrever código que fala com o portal |
 | [`arquitetura.md`](arquitetura.md) | Arquitetura, bibliotecas, Docker Compose e Makefile | ao mexer em infraestrutura, Docker ou Makefile |
 | [`sincronizacao.md`](sincronizacao.md) | Sessão e conta, escalonador e limitador, fase A, incremental, histórico, reconciliação | nas etapas do coletor (6, 7, 9) |
@@ -37,3 +37,4 @@ Documentos relacionados:
 | 6 | Onda 1 e correções do ponto de controle 1 |
 | 7 | Fechamento do ponto de controle 1 |
 | 8 | Divisão em pastas; registro de incertezas; invariantes separadas em sincronização × domínio; auditoria de redundâncias e contradições |
+| 9 | Coletor em duas entregas (6a; 6b com a etapa 7) e revisão dos três modelos a cada entrega |
