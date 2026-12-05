@@ -12,12 +12,12 @@ Em relação ao negócio logístico, a sincronização é **infraestrutura**: o 
 |---|---|---|---|---|
 | I1 | `codigo_rastreio` identifica a entrega; uma linha por código | S | desafio | chave do upsert |
 | I2 | O status é gravado literalmente; o conjunto é aberto | S | desafio | enum aberto no schema |
-| I3 | `ocorrencias` vem em ordem cronológica, e o último item é igual a `ultima_ocorrencia` | S | observada (2.015/2.015 em 05/12); depois violada em 33 entregas com histórico em ordem decrescente, que o coletor inverte quando os extremos correspondem | `ultima_ocorrencia` diferente da guardada → histórico pendente |
+| I3 | O último item do histórico (depois de ordenado por `ocorrido_em`) é igual a `ultima_ocorrencia`; a ordem **recebida** não é exigida: o coletor ordena sempre | S | observada em 2.015/2.015 (05/12); depois o portal mandou 33 históricos em ordem decrescente | última diferente → histórico pendente; ordem recebida fora da cronológica → só log e contador `historicos_reordenados` (decisão do candidato) |
 | I4 | `atualizado_em` é igual ao `ocorrido_em` da última ocorrência | S | observada (2.015/2.015) | justifica o incremental por `atualizado_em`; a reconciliação por hash cobre a exceção |
 | I5 | O status é função do tipo da última ocorrência ([`estados.md`](estados.md)) | D | observada nos 7 status presentes em 05/12 (todas as 2.015; `ocorrencia` só nas amostras) | nenhum na sincronização; o status **nunca** é derivado |
 | I6 | `entregue_em` existe se e somente se o status é `entregue`, e coincide com o `ocorrido_em` de `entrega_realizada` | D | observada (2.015/2.015 e 1.745/1.745) | nenhum na sincronização |
 | I7 | A primeira ocorrência é `entrega_registrada`, no horário `criado_em` | S | observada (2.015/2.015) | se violada, o histórico pode estar truncado: alerta |
-| I8 | O histórico só cresce: o novo começa com o antigo | S | hipótese | se violada: grava (o portal vence) e alerta |
+| I8 | Nada do que estava no histórico some: todo evento guardado (pelos 4 campos) continua no histórico novo; inserções, inclusive no meio, são permitidas | S | hipótese (redefinida em 05/12: antes era "o novo começa com o antigo") | se violada: grava (o portal vence) e alerta `historico_reescrito` |
 | I9 | Os estados finais não mudam | D | observada nos históricos (nenhuma ocorrência depois de um estado final em 2.015); mudança ao vivo continua hipótese | nenhum na sincronização: o incremental pega qualquer mudança |
 | I10 | Contagem local por status é igual a `painel.por_status`, a menos das mudanças entre as leituras | S | reconciliação | alerta após 2 ciclos divergentes |
 | I11 | **Base = portal:** para todo código na lista, os campos do contrato guardados são iguais aos do portal | S | correção | critério dos testes de cenário |

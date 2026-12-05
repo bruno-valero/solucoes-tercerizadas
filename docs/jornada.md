@@ -536,3 +536,22 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
     **Decisões do candidato:** seguir as recomendações (15 min, reler as não finais, finais como limitação, botão "reconciliar agora").
 - **Achado do Codex que mudou o modelo:** 33 entregas chegaram com o histórico em ordem decrescente, o que viola a I3 depois de ela valer em 2.015 de 2.015. A IA registrou isso nas invariantes e no registro de incertezas.
   - **Ponto a conferir:** ficaram 33 alertas `historico_reescrito` abertos, provavelmente efeito da própria inversão.
+
+## 29. A ordem do histórico passa a ser nossa
+
+- **Pedido do candidato:** estudar se a correção do Codex para os históricos invertidos era boa ou se havia casos de borda.
+- **Análise da IA:** a regra do Codex é conservadora e correta. Ela só inverte com quatro evidências: o registro está no fim, no horário da criação; o primeiro evento é a última ocorrência informada pelo portal; as datas são sempre decrescentes; há pelo menos dois eventos. Mas há seis casos de borda:
+  1. a inversão não deixa rastro;
+  2. 33 alertas `historico_reescrito` falsos, de antes da correção, ficariam abertos para sempre;
+  3. um histórico invertido e com outro defeito é guardado de trás para frente;
+  4. em eventos com o mesmo horário, a inversão troca a ordem entre eles;
+  5. uma ocorrência retroativa acrescentada no fim é guardada fora de ordem e abre alerta;
+  6. só o caso feliz tinha teste.
+- **Decisão do candidato:** ordem não é erro do servidor. Basta mostrar que detectamos; **tudo o que depende de ordem, nós ordenamos internamente**. A aplicação fica saudável qualquer que seja o que chegue, apoiada no entendimento da estrutura e da tipagem que já fizemos.
+- **Refinamentos da IA, aprovados e registrados no plano** (`docs/plano/sincronizacao.md`):
+  - desempate estável pela ordem recebida, desfazendo antes uma sequência inteira decrescente;
+  - "fora de ordem" deixa de ser alerta e vira log e contador (`historicos_reordenados`);
+  - continuam como alerta o histórico que não começa no registro (faltam eventos) e a última ocorrência diferente da lista (histórico pendente);
+  - **a I8 foi redefinida:** "histórico reescrito" só quando um evento guardado **some**. Inserção no meio não é reescrita. Isso também resolve os 33 falsos positivos.
+- **Por quê:** a regra de reconhecimento só cobria um caso. O princípio "a ordem é nossa" cobre todos (invertido, misturado, retroativo) e fica mais simples de explicar na demo: "não confio na ordem que o portal manda; ordeno, e o log mostra quando veio fora de ordem".
+- **Execução:** repassada ao agente da etapa 9, que trabalha nos mesmos arquivos, com testes para cada caso.
