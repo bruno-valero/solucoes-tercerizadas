@@ -2,7 +2,7 @@
 
 **Conhecimento de domínio.** A sincronização grava o status literalmente e não usa esta máquina para validar nem para alertar (decisão do candidato: julgar se um dado faz sentido é da camada de domínio). Ela serve para entender o negócio, para os rótulos da interface e para o gerador do portal falso.
 
-**Base:** os históricos completos de **2.015 entregas reais** (10.189 ocorrências), sincronizados em 05/12, lidos só com consultas ao nosso banco. A primeira versão se apoiava em 62 entregas das amostras.
+**Base:** os históricos completos de **2.015 entregas reais** (10.254 ocorrências), sincronizados em 05/12 e lidos só com consultas ao nosso banco (a base continuava crescendo: 2.016 e 10.261 num instantâneo às 14:51). Nenhuma entrega estava pendente, com formato inesperado ou sem histórico. A primeira versão se apoiava em 62 entregas das amostras, com só 4 históricos completos.
 
 ## Transições observadas
 
@@ -28,7 +28,9 @@ stateDiagram-v2
     cancelada --> [*]
 ```
 
-`problema_na_entrega` é um nome provisório do diagrama, não um status do portal: nenhuma entrega estava parada depois de `destinatario_ausente` ou `endereco_nao_localizado` no momento da leitura, então o status que o portal dá a elas é **não observado** (hipótese: `ocorrencia`, como `atraso_transferencia` e `avaria`, porque os dois grupos levam aos mesmos destinos).
+`problema_na_entrega` é um nome provisório do diagrama, não um status do portal: nenhuma entrega estava parada depois de `destinatario_ausente` ou `endereco_nao_localizado` no momento da leitura, então o status que o portal dá a elas é **não observado**. Duas leituras plausíveis: `ocorrencia` (como `atraso_transferencia` e `avaria`, que levam aos mesmos destinos) ou continuar `em_rota_entrega` (a tentativa falhou, mas a carga segue na rota; o rótulo do portal para esse status é "Saiu para entrega").
+
+As setas **saindo do status `ocorrencia`** são inferidas por composição: a base mostra a sequência de tipos (`atraso_transferencia`/`avaria` → `nova_tentativa`/`devolucao`), e o status `ocorrencia` para esses tipos vem das amostras de 04/12 (nenhuma entrega estava nesse status em 05/12).
 
 ## Tipo da última ocorrência → status
 
@@ -48,10 +50,11 @@ stateDiagram-v2
 
 ## O que os dados reais confirmaram ou derrubaram
 
-- **Confirmado:** `ocorrencia` volta para `em_rota_entrega` (por `nova_tentativa`); antes era hipótese.
+- **Sequência de tipos confirmada, status inferido:** depois de `atraso_transferencia`/`avaria` vem `nova_tentativa` (116 vezes) ou `devolucao` (59); que isso seja "`ocorrencia` voltando para `em_rota_entrega`" depende do mapeamento das amostras.
 - **Confirmado:** cancelamento **só antes da coleta** (99 de 99); cancelamento depois da coleta continua nunca visto.
 - **Confirmado:** depois de `nova_tentativa` vem entrega, ou um novo problema (`destinatario_ausente`, `endereco_nao_localizado`); nunca devolução direta.
-- **Novo:** dois tipos de ocorrência (`destinatario_ausente`, `endereco_nao_localizado`), ausentes das amostras e da lista de tipos conhecidos. Foram gravados sem problema (enum aberto).
+- **Novo para nós:** dois tipos de ocorrência (`destinatario_ausente`, `endereco_nao_localizado`), fora da lista de tipos conhecidos. Aparecem em entregas criadas em todas as semanas desde setembro, então provavelmente sempre existiram e só não caíram nos 4 históricos das amostras. Foram gravados sem problema (enum aberto).
+- **`nova_tentativa` se repete:** 246 entregas com uma, 18 com duas, 3 com três.
 - **Pontualidade** das entregues: 1.606 no prazo e 139 depois da previsão (92%).
 
 Status e tipos são enums abertos: um valor novo é gravado e exibido como veio. As hipóteses restantes estão em [`incertezas.md`](incertezas.md).

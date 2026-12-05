@@ -14,7 +14,7 @@ Em relação ao negócio logístico, a sincronização é **infraestrutura**: o 
 | I2 | O status é gravado literalmente; o conjunto é aberto | S | desafio | enum aberto no schema |
 | I3 | `ocorrencias` vem em ordem cronológica, e o último item é igual a `ultima_ocorrencia` | S | observada (2.015/2.015 históricos reais) | `ultima_ocorrencia` diferente da guardada → histórico pendente |
 | I4 | `atualizado_em` é igual ao `ocorrido_em` da última ocorrência | S | observada (2.015/2.015) | justifica o incremental por `atualizado_em`; a reconciliação por hash cobre a exceção |
-| I5 | O status é função do tipo da última ocorrência ([`estados.md`](estados.md)) | D | observada (2.015/2.015 nos status presentes) | nenhum na sincronização; o status **nunca** é derivado |
+| I5 | O status é função do tipo da última ocorrência ([`estados.md`](estados.md)) | D | observada nos 7 status presentes em 05/12 (todas as 2.015; `ocorrencia` só nas amostras) | nenhum na sincronização; o status **nunca** é derivado |
 | I6 | `entregue_em` existe se e somente se o status é `entregue`, e coincide com o `ocorrido_em` de `entrega_realizada` | D | observada (2.015/2.015 e 1.745/1.745) | nenhum na sincronização |
 | I7 | A primeira ocorrência é `entrega_registrada`, no horário `criado_em` | S | observada (2.015/2.015) | se violada, o histórico pode estar truncado: alerta |
 | I8 | O histórico só cresce: o novo começa com o antigo | S | hipótese | se violada: grava (o portal vence) e alerta |
@@ -26,12 +26,14 @@ Valor estranho num formato válido (ex.: frete negativo) também é assunto de d
 
 ## Fatos verificados
 
-**Na base real** (05/12: 2.015 entregas e 10.189 ocorrências sincronizadas, lidas por consultas ao nosso banco; detalhes em [`estados.md`](estados.md)):
+**Na base real** (05/12: 2.015 entregas e 10.254 ocorrências sincronizadas, lidas por consultas ao nosso banco; detalhes em [`estados.md`](estados.md)):
+- **histórico completo e sem duplicatas** (o requisito do desafio), num instantâneo às 14:51 com 2.016 entregas: nenhuma lacuna na sequência (`seq` de 0 a n−1, a posição no array do portal), nenhuma ocorrência repetida, nenhum campo nulo, nenhuma entrega sem histórico, pendente ou com formato inesperado;
 - I3, I4, I6 e I7 em 2.015/2.015 (entregue_em em 1.745/1.745); nenhum histórico fora de ordem nem com empate interno;
 - I5 em todos os status presentes; os tipos novos `destinatario_ausente` e `endereco_nao_localizado` nunca estavam como última ocorrência, então o status deles é não observado;
 - empates entre entregas: 2 pares com o mesmo `atualizado_em` e 2 pares com o mesmo `criado_em` (os empates existem, raros; ver [`paginacao.md`](paginacao.md));
 - nenhuma data no futuro;
-- campo novo `canal_venda` em todas as entregas (ausente das amostras de 04/12): o portal evoluiu e a réplica o guardou só no bruto, sem mudar o hash.
+- campo novo `canal_venda` em todas as entregas (ausente das listas salvas em 04/12, com dezenas de entregas cada): o portal evoluiu e a réplica o guardou só no bruto, sem mudar o hash; nenhuma chave nova dentro de `destinatario`, `origem`, `ultima_ocorrencia` ou das ocorrências;
+- I10 ainda não medido: a conferência com o painel do portal é da etapa 9.
 
 **Nas amostras de 04/12** (62 entregas distintas, 8 status): I4, I5 e I6 em 62/62; `nova_tentativa` → `em_rota_entrega`; 78 × 77 canceladas entre a lista e o painel por capturas com 15 min de intervalo. A primeira versão do plano dizia "20/20" contando repetições (eram 16 entregas, 5 dos 8 status); o erro foi achado na revisão Rev. 3 (ver `docs/jornada.md`).
 

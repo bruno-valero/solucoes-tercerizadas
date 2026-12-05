@@ -12,7 +12,7 @@ O comportamento do portal, transformado em estruturas verificáveis. Cada arquiv
 | [`incertezas.md`](incertezas.md) | **Registro de incertezas:** o que ainda não se sabe, a regra de decisão e o tratamento de cada item | antes de depender de algo não observado, e na etapa 8 (medições) |
 
 **Origem de cada afirmação**, em todos os arquivos:
-- **observada:** vista nas respostas reais de `amostras-api/` (62 entregas distintas, cobrindo os 8 status) ou na base real sincronizada (05/12: 2.015 entregas e 10.189 ocorrências, lidas por consultas ao nosso banco);
+- **observada:** vista nas respostas reais de `amostras-api/` (62 entregas distintas, cobrindo os 8 status) ou na base real sincronizada (05/12: 2.015 entregas e 10.254 ocorrências, lidas por consultas ao nosso banco);
 - **validada:** confirmada de propósito no lote de validação (`amostras-api/validacao/`);
 - **inferida:** deduzida do front-end (`bundle/`), sem resposta real;
 - **hipótese:** plausível, ainda sem prova. Toda hipótese tem uma entrada em [`incertezas.md`](incertezas.md).
