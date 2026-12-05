@@ -55,7 +55,7 @@ The portal has **no public API and no documentation**. Working out how it works 
 - Each delivery appears **exactly once**, in the **most recent state** the portal reports. Use upserts keyed on the tracking code.
 - The occurrence history must be **complete**, from registration to the latest event, with no gaps and no duplicate events.
 - Store status values **exactly as the portal sends them**. Translating them into friendlier labels happens only in the UI.
-- Store only the company's delivery data. Do not persist sessions, logs or dashboard indicators (punctuality, map, charts); those are derived from deliveries.
+- Store the company's delivery data. The challenge says storing sessions, logs and dashboard indicators (punctuality, map, charts) is *not necessary* (they derive from deliveries); it does not forbid it. The plan persists the portal session on purpose (so restarts don't spend logins) and keeps only the panel's per-status count for auditing; justify both in the README.
 - The portal may evolve. **New or unknown fields must not break the app**: parse tolerantly and do not fail on extra fields.
 
 ## Portal integration rules

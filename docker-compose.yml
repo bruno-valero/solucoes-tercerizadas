@@ -1,6 +1,8 @@
 name: rotacerta
 
 # Uma imagem só para migrar, api, coletor e portal-falso; muda apenas o comando.
+# O portal falso roda num PROJETO SEPARADO (make falso → -p rotacerta-falso), com volume
+# próprio: a base do portal real nunca se mistura com a do falso.
 x-app: &app
   build: .
   image: rotacerta-app
@@ -8,10 +10,6 @@ x-app: &app
     # Dentro do Compose o banco é o serviço "db"; o DATABASE_URL do .env
     # (porta do host) serve só para `make dev`.
     DATABASE_URL: postgres://rotacerta:rotacerta@db:5432/rotacerta
-    PORTAL_URL: ${PORTAL_URL:-https://rotacerta.solucoesterceirizadas.com.br}
-    RC_LOGIN: ${RC_LOGIN:-}
-    RC_SENHA: ${RC_SENHA:-}
-    MODO_COLETOR: ${MODO_COLETOR:-demo}
     PORTA_API: "3000"
 
 services:
@@ -22,11 +20,14 @@ services:
       POSTGRES_PASSWORD: rotacerta
       POSTGRES_DB: rotacerta
     ports:
-      - "${PORTA_DB_HOST:-5544}:5432"
+      # Só na máquina local: o banco guarda a sessão do portal.
+      - "127.0.0.1:${PORTA_DB_HOST:-5544}:5432"
     volumes:
       - dados-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rotacerta -d rotacerta"]
+      # -h 127.0.0.1: testa por TCP. Pelo socket Unix, o servidor temporário do initdb
+      # (primeiro boot com volume vazio) responderia "pronto" antes da hora.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rotacerta -d rotacerta"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -44,7 +45,12 @@ services:
     <<: *app
     command: ["node", "apps/api/src/principal.ts"]
     ports:
-      - "${PORTA_API:-3000}:3000"
+      - "127.0.0.1:${PORTA_API:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/saude').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     depends_on:
       migrar:
         condition: service_completed_successfully
@@ -53,21 +59,30 @@ services:
   coletor:
     <<: *app
     command: ["node", "apps/coletor/src/principal.ts"]
+    environment:
+      <<: *ambiente
+      # Credenciais e destino só para o coletor.
+      PORTAL_URL: ${PORTAL_URL:-https://rotacerta.solucoesterceirizadas.com.br}
+      RC_LOGIN: ${RC_LOGIN:-}
+      RC_SENHA: ${RC_SENHA:-}
+      MODO_COLETOR: ${MODO_COLETOR:-demo}
     depends_on:
       migrar:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # Contingência da demo: só sobe com `--profile falso` (make falso).
+  # Contingência da demo: só sobe com `--profile falso` (make falso), em projeto separado.
+  # Credenciais próprias (demo/demo123); as credenciais reais nunca chegam aqui.
   portal-falso:
     <<: *app
     profiles: ["falso"]
     command: ["node", "apps/portal-falso/src/principal.ts"]
     environment:
-      <<: *ambiente
       PORTA: "4010"
-    expose:
-      - "4010"
+      HOST: "0.0.0.0"
+    ports:
+      # Front-end original do portal e rotas /_controle para provocar falhas ao vivo.
+      - "127.0.0.1:${PORTA_FALSO_HOST:-4010}:4010"
     restart: unless-stopped
 
 volumes:

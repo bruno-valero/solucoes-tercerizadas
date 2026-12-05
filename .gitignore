@@ -10,3 +10,6 @@ dist/
 # Cópias de trabalho dos agentes e configurações locais do Claude Code
 .claude/worktrees/
 .claude/settings.local.json
+
+# Cookies de sessão dos scripts de investigação
+cookies*.txt

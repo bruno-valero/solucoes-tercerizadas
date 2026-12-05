@@ -2,8 +2,11 @@
 .claude
 **/node_modules
 **/dist
+docs
+*.pdf
+
+# Credenciais e cookies de sessão nunca entram na imagem
 .env
 .env.*
 !.env.example
-docs
-*.pdf
+cookies*.txt

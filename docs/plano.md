@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 5 — 2026-12-04 (Brasília). Rev. 5: resultados do lote de validação incorporados. Incorpora seis revisões críticas independentes:
+Revisão 6 — 2026-12-04 (Brasília). Rev. 6: onda 1 e correções do ponto de controle 1. Rev. 5: resultados do lote de validação. Incorpora seis revisões críticas independentes:
 - Rev. 1: Sonnet;
 - Rev. 2: Sonnet e Opus;
 - Rev. 3: Haiku, Sonnet e Opus.
@@ -18,7 +18,8 @@ Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do re
 3. Análise estática do bundle: rotas, chamadas de API, autenticação, erros, enums.
 4. Lote único de 12 requisições somente leitura, salvo em `amostras-api/` com segredos redigidos. Total até agora: ~23 requisições à API e ~8 a arquivos estáticos, nenhum 429.
 5. Schemas Zod de todas as rotas (`packages/contratos`), validados contra as amostras e com testes negativos.
-6. **Etapa 1:** repositório Git, com checagem de segredos, publicado como privado em `bruno-valero/rotacerta-sync`; README vivo; diário.
+6. **Etapa 1:** repositório Git, com checagem de segredos, publicado como privado em `bruno-valero/solucoes-tercerizadas` (renomeado de `rotacerta-sync` por decisão do candidato: mesmo nome da pasta); README vivo; diário.
+8. **Onda 1 (etapas 3, 4b e 5) e ponto de controle 1:** esqueleto, schema e portal falso integrados; revisão independente (Haiku × Sonnet × Opus) e correções A–D (ver etapa 5b).
 7. **Etapa 2:** lote de validação concluído (ver relatório em `amostras-api/validacao/README.md`).
 
 ## O que se sabe do portal
@@ -108,7 +109,7 @@ Esse princípio corrige dois erros das revisões anteriores:
 | Testes | **`node:test`** nativo | Mesmo runtime de produção (`.ts` direto no Node 24), sem dependência |
 | API | **Fastify** + `@fastify/static` (serve a interface); validação com os schemas Zod diretamente, sem type-provider | Leve; um processo serve API e interface |
 | Interface | **React + Vite + TanStack Query**, sem roteador pesado | `refetchInterval` dá o polling pronto; build estático num estágio do Dockerfile multi-stage |
-| Postgres | Serviço no Compose, healthcheck, **porta do host diferente de 5432** | `migrar` e os demais dependem dele; evita conflito com Postgres local |
+| Postgres | Serviço no Compose, healthcheck **por TCP** (`pg_isready -h 127.0.0.1`), porta do host diferente de 5432, publicada **só em `127.0.0.1`** (API também); migrador com novas tentativas de conexão e **checksum** das migrações | Pelo socket Unix, o servidor temporário do initdb respondia "pronto" cedo demais; o banco guarda a sessão do portal |
 | Subir o projeto | **Makefile fino sobre o `docker compose`**; o README mostra também os comandos `docker compose` equivalentes | Poucos comandos para a demo, sem depender de `make` (ausente no Windows) |
 
 Alvos do Makefile:
@@ -116,14 +117,15 @@ Alvos do Makefile:
 | Alvo | O que faz |
 |---|---|
 | `make local` | Sobe **tudo** no Docker (build, banco, migração, API, coletor) e mostra os logs. Caminho da demo |
-| `make dev` | Só o Postgres no Docker; API, coletor e interface no host, com recarga automática |
+| `make dev` | Para o coletor e a API do Docker; sobe só o Postgres; API, coletor e interface no host, com recarga automática |
 | `make zerar` | Apaga a base **e a sessão salva** (o próximo início gasta um login) |
 | `make do-zero` | `zerar` + build sem cache + `local`: ensaio cronometrado |
 | `make logs` / `make parar` | Logs do coletor / para os serviços mantendo os dados |
 | `make testar` | Typecheck, validação das amostras e testes |
-| `make falso` | Sobe contra o portal falso (contingência da demo) |
+| `make falso` / `falso-parar` / `falso-zerar` | Contingência contra o portal falso, em **projeto e volume separados** (`-p rotacerta-falso`), com credenciais próprias (`demo`) e portas próprias; o falso fica em `localhost:4010` (front-end original e `/_controle`) |
+| `make credenciais` | Usado por `local` e `do-zero`: falha antes de qualquer requisição se `RC_LOGIN`/`RC_SENHA` estiverem vazios |
 
-Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não copiar `.env.example` por cima de um `.env` existente.
+Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não copiar `.env.example` por cima de um `.env` existente; credenciais só no serviço `coletor`; a identidade do portal (URL e login) fica gravada no banco e o coletor recusa misturar bases.
 
 ### Sessão e conta
 
@@ -131,7 +133,7 @@ Cuidados: receitas com TAB e `.PHONY`; `--wait` depende do healthcheck; não cop
 |---|---|
 | **Sessão persistida no Postgres**: `rc_rt` e JWT, nunca em log. **O cookie novo é gravado a cada renovação**, na mesma operação | Reinícios não gastam login; a renovação invalida o cookie anterior, então perder o novo significa perder a sessão |
 | Renovação sob **lock**; login só se a renovação falhar; relogin com backoff respeitando `limite_excedido`; **contador e orçamento de logins** no log | O limite do login pode bloquear justamente na demo |
-| `/conta/estado` com `liberado=false`, `encerrado=true` ou login `acesso_expirado` → **modo de espera**: consulta `/conta/estado` a cada ~60 s sem logar, mostra o estado na interface e retoma sozinho. **O processo nunca sai** | A equipe pode alternar esses estados; sair causaria laço de reinício e de logins |
+| `/conta/estado` com `liberado=false`, `encerrado=true` ou login `acesso_expirado` → **modo de espera**: consulta `/conta/estado` a cada ~60 s **com a sessão existente** (renovando, sem novo login; a rota exige sessão); se não houver sessão válida, tenta login raramente, dentro do orçamento de logins e respeitando `login_bloqueado_ate`; mostra o estado na interface e retoma sozinho. **O processo nunca sai** | A equipe pode alternar esses estados; sair causaria laço de reinício e de logins |
 | Política de concorrência com o navegador definida depois do lote de validação | Se uma sessão derruba a outra, a demo precisa de um roteiro |
 
 ### Sincronização
@@ -180,11 +182,12 @@ Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de 
 | 1 | `git init` com checagem de segredos; diário (`docs/jornada.md`), atualizado em tempo real a partir daqui | — |
 | 2 | Lote de validação no portal ✅ | 1 |
 | 2b | Escolha de bibliotecas e da forma de subir o projeto, revisada por Haiku × Sonnet × Opus ✅ (ver "Bibliotecas e execução") | 2 |
-| 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única, Makefile | 2b |
+| 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única, Makefile ✅ | 2b |
 | 4 | `docs/modelo.md`: máquina de estados, invariantes, modelo de carga ✅ | 2 |
-| 4b | **Schema do banco** (migração SQL inicial): contrato entre coletor e API | 4 (paralelo a 3 e 5) |
-| 5 | Portal falso mínimo, com gerador de volume | 2 |
-| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 3, 4b, 5 |
+| 4b | **Schema do banco** (migração SQL inicial): contrato entre coletor e API ✅ | 4 (paralelo a 3 e 5) |
+| 5 | Portal falso mínimo, com gerador de volume ✅ | 2 |
+| 5b | **Correções do ponto de controle 1** (A: bloqueadores da demo; B: schema; C: fidelidade do portal falso; D: textos) e **nova revisão independente** dos três modelos sobre o resultado | 3, 4b, 5 |
+| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 5b |
 | 7 | **Testes de cenário** no portal falso: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada), conferir que **base = portal** | 6 |
 | 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir duração da carga, atraso de visibilidade, comportamento do limite e da sessão; reconciliação em **modo observação**; reler ~10 entregas após ~30 min | 7 |
 | 9 | Reconciliação completa; ajustes a partir das medições | 8 |

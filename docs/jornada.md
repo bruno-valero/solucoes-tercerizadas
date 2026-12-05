@@ -136,3 +136,37 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
 - **Achados da IA ao escrever o modelo:**
   - as amostras do lote de validação elevaram a base para **62 entregas distintas, cobrindo os 8 status**, e todas as hipóteses se mantiveram;
   - apareceu um **tipo de ocorrência novo, `nova_tentativa`** (leva a `em_rota_entrega`). O schema o aceitou sem quebrar, como foi projetado, e ele entrou na lista de tipos conhecidos.
+
+## 15. Onda 1 e ponto de controle 1
+
+- **Decisão do candidato:** o repositório deve ter o nome da pasta. A IA **renomeou** o repositório já criado (`rotacerta-sync` → `solucoes-tercerizadas`) em vez de criar um segundo. Assim o histórico foi preservado, sem duas cópias, e o endereço antigo redireciona.
+- **Onda 1, com dois agentes em paralelo em cópias isoladas** (worktrees):
+  - **esqueleto** (Sonnet, esforço médio): Compose, migrador, apps vazios e Makefile; sobe do zero em ~23 s;
+  - **portal falso** (Sonnet, esforço alto): 100 testes, com o **front-end original do portal** funcionando contra ele num Chrome headless.
+- **Em paralelo, a IA escreveu o schema do banco.**
+- **Achados da IA na integração:**
+  - **Conflito no lockfile**, esperado com dois agentes instalando pacotes: resolvido regenerando o arquivo com o pnpm, sem edição manual.
+  - **O primeiro teste do schema "não aplicou nada".** O Docker reaproveitou a imagem que o agente construiu antes de o schema existir; reconstruir resolveu.
+  - **O encaixe entre os agentes funcionou no Docker:** o falso recusa o cliente errado e recorta a página para 50.
+- **Ideia do candidato:** revisar o ponto de controle com os **três modelos** (Haiku × Sonnet × Opus), como fora feito com o plano.
+- **O que eles encontraram:**
+  - **Bloqueadores da demo (consenso dos três):**
+    - o primeiro `make do-zero` podia falhar, porque o healthcheck pelo socket Unix liberava o banco antes da hora;
+    - o `make falso` enviaria as credenciais reais ao falso e usaria **a mesma base** do real. De volta ao real, isso faria o coletor pedir ~1.800 códigos inexistentes, ou seja, **enumerar códigos**;
+    - o banco, com a sessão do portal dentro, estava exposto na rede local.
+  - **Achados únicos:**
+    - **Opus:** o hash da lista nunca bateria com o do detalhe, o que geraria pedidos infinitos; datas simples apareceriam **um dia antes**; no relógio manual do falso, a janela do limite não andaria.
+    - **Haiku:** o prazo do cookie se renova sozinho no falso; os testes da raiz encontrariam as cópias dos agentes.
+    - **Sonnet:** alertas sem deduplicação; uma **contradição no `CLAUDE.md`** (dizia "não persistir sessões", enquanto o manual diz "não é preciso").
+  - **Engano dos revisores:** o Haiku e o Sonnet afirmaram que "o schema nunca rodou". A IA já o tinha testado no Docker, mas eles não podiam rodar Docker e não sabiam disso.
+- **Correções A a D, feitas pela IA (A, B, D) e por um agente (C):**
+  - healthcheck por TCP e migrador com novas tentativas e checksum;
+  - contingência em projeto e base separados, com credenciais próprias;
+  - portas só em `127.0.0.1`;
+  - schema revisado;
+  - datas como texto;
+  - `CLAUDE.md` corrigido.
+
+  **Verificado:** subida do zero com base vazia em 27 s; data `"2026-12-07"` sem deslocamento; migração editada é bloqueada; credenciais vazias são recusadas antes de qualquer requisição.
+- **Erro da IA:** ela removeu as cópias de trabalho dos agentes logo depois de integrá-las (limpeza correta), e isso **impediu retomar o agente do portal falso**, que tinha o código no contexto. Foi preciso um agente novo. Lição: só remover uma cópia de trabalho quando o agente não for mais necessário.
+- **Segunda ideia do candidato:** depois das correções, **lançar de novo a revisão** dos três modelos sobre o resultado, antes de seguir para o coletor.
