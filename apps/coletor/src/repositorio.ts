@@ -17,8 +17,8 @@
  * - histórico substituído por inteiro, na mesma transação da entrega.
  */
 import type { Conexao } from "@rotacerta/banco";
-import { EntregaResumo, hashEntregaLista } from "@rotacerta/contratos";
-import { truncar } from "./erros.ts";
+import { EntregaResumo, Ocorrencia, hashEntregaLista } from "@rotacerta/contratos";
+import { ErroPortal, truncar } from "./erros.ts";
 import { registrarAlerta, type Sql } from "./estado.ts";
 
 /** Campos de topo do contrato da lista, na ordem do schema. */
@@ -122,6 +122,20 @@ function chaveOcorrencia(o: unknown): string | null {
   if (typeof o !== "object" || o === null) return null;
   const x = o as Record<string, unknown>;
   return JSON.stringify([x.tipo ?? null, x.descricao ?? null, x.local ?? null, x.ocorrido_em ?? null]);
+}
+
+/** Reconhece o mesmo histórico vindo do mais recente para o registro inicial. */
+function cronologicoSeInvertido<T>(itens: readonly T[], criadoMs: number | null, ultimaDoResumo?: unknown): readonly T[] {
+  const eventos = itens as readonly (Partial<Ocorrencia> | null)[];
+  const primeiro = eventos[0];
+  const ultimo = eventos.at(-1);
+  if (itens.length < 2 || primeiro?.tipo === "entrega_registrada" || ultimo?.tipo !== "entrega_registrada" ||
+      criadoMs === null || Date.parse(ultimo.ocorrido_em ?? "") !== criadoMs) return itens;
+  if (ultimaDoResumo !== undefined && chaveOcorrencia(primeiro) !== chaveOcorrencia(ultimaDoResumo)) return itens;
+
+  const tempos = eventos.map((evento) => Date.parse(evento?.ocorrido_em ?? ""));
+  const decrescente = tempos.every((tempo, i) => Number.isFinite(tempo) && (i === 0 || tempo <= tempos[i - 1]!));
+  return decrescente ? itens.toReversed() : itens;
 }
 
 interface Existente extends Tipadas {
@@ -285,7 +299,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
     formatoInesperado: formato,
     final: FINAIS.has(t.status ?? ""),
     criadoMs: t.criado_em?.getTime() ?? null,
-    atualizadoMs: t.atualizado_em?.getTime() ?? null,
+    atualizadoMs: v.atualizadoMs,
     camposInvalidos: v.invalidos,
   };
 }
@@ -299,6 +313,7 @@ export interface ResultadoDetalhe {
   provisoria: boolean;
   /** `atualizado_em` do detalhe menor que o guardado: o portal venceu (aplicado e alertado). */
   regressaoConfirmada: boolean;
+  pendente: boolean;
   /** Chaves de alertas de fidelidade abertos nesta gravação. */
   alertas: string[];
 }
@@ -309,13 +324,25 @@ export interface ResultadoDetalhe {
  * provisório) ou se a regressão de `atualizado_em` foi confirmada (o portal vence).
  * Lança se o corpo não tem `codigo_rastreio` ou `ocorrencias` em lista (quem chama trata como falha).
  */
-export async function gravarDetalhe(sql: Conexao, bruto: unknown): Promise<ResultadoDetalhe> {
+export async function gravarDetalhe(
+  sql: Conexao,
+  bruto: unknown,
+  { codigoEsperado, regressaoEm }: { codigoEsperado?: string; regressaoEm?: Date | null } = {},
+): Promise<ResultadoDetalhe> {
   const obj = typeof bruto === "object" && bruto !== null ? (bruto as Record<string, unknown>) : {};
   const { ocorrencias, ...semHistorico } = obj;
-  if (!Array.isArray(ocorrencias)) throw new Error("detalhe sem a lista de ocorrências");
   const v = validarItem(semHistorico);
-  if (!v.codigo) throw new Error("detalhe sem codigo_rastreio");
+  if (!v.codigo || (codigoEsperado !== undefined && v.codigo !== codigoEsperado)) {
+    throw new ErroPortal("detalhe", "envelope", "detalhe sem o código de rastreio esperado");
+  }
+  if (v.atualizadoMs === null) throw new ErroPortal("detalhe", "envelope", "detalhe sem atualizado_em válido");
+  if (!Array.isArray(ocorrencias) || ocorrencias.some((o) => !Ocorrencia.safeParse(o).success) ||
+      (ocorrencias.length === 0 && v.novas.ultima_ocorrencia != null)) {
+    throw new ErroPortal("detalhe", "envelope", "detalhe com histórico fora do contrato");
+  }
   const codigo = v.codigo;
+  const atualizadoMs = v.atualizadoMs;
+  const historico = cronologicoSeInvertido(ocorrencias as Ocorrencia[], v.criadoMs, v.novas.ultima_ocorrencia ?? null);
 
   return sql.begin(async (tx) => {
     const existente = await lerExistente(tx, codigo);
@@ -327,30 +354,33 @@ export async function gravarDetalhe(sql: Conexao, bruto: unknown): Promise<Resul
       // Vista primeiro pelo detalhe: bruto provisório, substituído quando a lista a devolver.
       await gravarDaLista(tx, semHistorico, null);
       provisoria = true;
-    } else if (v.atualizadoMs !== null && existente.atualizado_em && v.atualizadoMs < existente.atualizado_em.getTime()) {
-      // A lista mostrou um atualizado_em menor e o detalhe confirma: o portal vence. Rebaixa o
-      // guardado para o do portal; assim o upsert normal aplica o estado do detalhe.
-      await tx`update entregas set atualizado_em = ${new Date(v.atualizadoMs)} where codigo_rastreio = ${codigo}`;
+    } else if (existente.atualizado_em && atualizadoMs < existente.atualizado_em.getTime()) {
+      if (regressaoEm?.getTime() !== atualizadoMs) {
+        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas };
+      }
+      // A lista e o detalhe concordam sobre o timestamp regressivo.
+      await tx`update entregas set atualizado_em = ${new Date(atualizadoMs)} where codigo_rastreio = ${codigo}`;
       await gravarDaLista(tx, semHistorico, null);
       regressaoConfirmada = true;
       const chave = `regressao:${codigo}`;
       await registrarAlerta(tx, chave, "regressao_atualizado_em", {
         guardado: existente.atualizado_em.toISOString(),
-        portal: new Date(v.atualizadoMs).toISOString(),
+        portal: new Date(atualizadoMs).toISOString(),
       }, codigo);
       alertas.push(chave);
     }
 
     // Histórico anterior, para comparar (I8) e decidir se algo visível mudou.
-    const anteriores = await tx<{ bruto: unknown }[]>`select bruto from ocorrencias where codigo_rastreio = ${codigo} order by seq`;
-    const chavesAntes = anteriores.map((o) => chaveOcorrencia(o.bruto));
-    const chavesDepois = ocorrencias.map((o) => chaveOcorrencia(o));
+    const anteriores = (await tx<{ bruto: unknown }[]>`select bruto from ocorrencias where codigo_rastreio = ${codigo} order by seq`)
+      .map(({ bruto }) => bruto);
+    const chavesAntes = anteriores.map(chaveOcorrencia);
+    const chavesDepois = historico.map(chaveOcorrencia);
     const mudouHistorico = chavesAntes.length !== chavesDepois.length || chavesAntes.some((c, i) => c !== chavesDepois[i]);
 
     if (mudouHistorico) {
       await tx`delete from ocorrencias where codigo_rastreio = ${codigo}`;
-      if (ocorrencias.length > 0) {
-        const linhas = ocorrencias.map((o, seq) => {
+      if (historico.length > 0) {
+        const linhas = historico.map((o, seq) => {
           const x = (typeof o === "object" && o !== null ? o : {}) as Record<string, unknown>;
           const ocorrido = typeof x.ocorrido_em === "string" && !Number.isNaN(Date.parse(x.ocorrido_em)) ? new Date(x.ocorrido_em) : null;
           return {
@@ -372,35 +402,44 @@ export async function gravarDetalhe(sql: Conexao, bruto: unknown): Promise<Resul
       await registrarAlerta(tx, chave, tipo, detalhes, codigo);
       alertas.push(chave);
     };
-    if (chavesDepois.length < chavesAntes.length || chavesAntes.some((c, i) => c !== chavesDepois[i])) {
-      if (chavesAntes.length > 0) {
-        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", { antes: chavesAntes.length, depois: chavesDepois.length }); // I8
+    // Corrigir a ordem armazenada por uma versão anterior não é uma reescrita feita pelo portal.
+    if (mudouHistorico && anteriores.length > 0) {
+      const antesCronologico = cronologicoSeInvertido(anteriores, existente?.criado_em?.getTime() ?? v.criadoMs).map(chaveOcorrencia);
+      if (antesCronologico.some((chave, i) => chave !== chavesDepois[i])) {
+        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", { antes: anteriores.length, depois: historico.length }); // I8
       }
     }
-    const primeira = ocorrencias[0] as Record<string, unknown> | undefined;
-    const criado = semHistorico.criado_em;
-    if (primeira && (primeira.tipo !== "entrega_registrada" || (typeof criado === "string" && primeira.ocorrido_em !== criado))) {
+    const resolvidos: string[] = [];
+    const primeira = historico[0];
+    if (primeira && (primeira.tipo !== "entrega_registrada" || (v.criadoMs !== null && Date.parse(primeira.ocorrido_em) !== v.criadoMs))) {
       await alertar(`historico_inicio:${codigo}`, "historico_inicio", { tipo: truncar(String(primeira.tipo), 60) }); // I7
+    } else if (primeira) {
+      resolvidos.push(`historico_inicio:${codigo}`);
     }
-    const tempos = ocorrencias.map((o) => Date.parse(String((o as Record<string, unknown>)?.ocorrido_em)));
+    const tempos = historico.map((o) => Date.parse(o.ocorrido_em));
     const foraDeOrdem = tempos.some((t, i) => i > 0 && t < (tempos[i - 1] as number));
-    const ultimaDifere = ocorrencias.length > 0 && chaveOcorrencia(ocorrencias.at(-1)) !== chaveOcorrencia(semHistorico.ultima_ocorrencia);
+    const ultimaDifere = historico.length > 0 && chaveOcorrencia(historico.at(-1)) !== chaveOcorrencia(semHistorico.ultima_ocorrencia);
     if (foraDeOrdem || ultimaDifere) {
       await alertar(`historico_ordem:${codigo}`, "historico_ordem", { fora_de_ordem: foraDeOrdem, ultima_difere: ultimaDifere }); // I3
+    } else if (historico.length > 0) {
+      resolvidos.push(`historico_ordem:${codigo}`);
+    }
+    if (resolvidos.length > 0) {
+      await tx`update alertas set resolvido_em = now() where chave = any(${tx.array(resolvidos)}) and resolvido_em is null`;
     }
 
     // historico_ate = atualizado_em DO DETALHE; pendente compara com o que a lista guardou.
-    const historicoAte = v.atualizadoMs !== null ? new Date(v.atualizadoMs) : null;
+    const historicoAte = new Date(atualizadoMs);
     const [atual] = await tx<{ atualizado_em: Date | null; ultima_ocorrencia: unknown; historico_pendente: boolean }[]>`
       select atualizado_em, ultima_ocorrencia, historico_pendente from entregas where codigo_rastreio = ${codigo}`;
     const t = { ...pegarTipadas(undefined), atualizado_em: atual!.atualizado_em, ultima_ocorrencia: atual!.ultima_ocorrencia };
-    const pendente = pendenteDe(t, historicoAte, ocorrencias.at(-1) ?? null);
+    const pendente = pendenteDe(t, historicoAte, historico.at(-1) ?? null);
     const visivel = mudouHistorico || pendente !== atual!.historico_pendente || provisoria || regressaoConfirmada;
     await tx`
       update entregas set historico_ate = ${historicoAte}, historico_sincronizado_em = now(),
         historico_pendente = ${pendente},
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${codigo}`;
-    return { codigo, mudouHistorico, ocorrencias: ocorrencias.length, provisoria, regressaoConfirmada, alertas };
+    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas };
   });
 }

@@ -7,12 +7,12 @@
  * credenciais recusadas ou identidade errada → parado (vivo, sem requisições, com o motivo, e SEM
  * segurar o advisory lock). Sair causaria um laço de reinícios (o Compose reinicia o coletor) e de logins.
  *
- * O lock é conferido no início de cada ciclo e antes de cada login e renovação; ao readquiri-lo,
- * a sessão em memória é conciliada com a do banco (`Sessao.conciliarAposLock`).
+ * O lock é conferido antes de cada tentativa HTTP e antes de aplicar a resposta da sincronização.
+ * Ao readquiri-lo, o laço concilia a sessão e relê o ponto de retomada no banco.
  */
 import type { Conexao } from "@rotacerta/banco";
 import type { Config } from "./config.ts";
-import { ErroConta, ErroCredenciais, ErroEncerrando, ErroIdentidade, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
+import { ErroConta, ErroCredenciais, ErroEncerrando, ErroIdentidade, ErroLockPerdido, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
 import { EstadoColetor } from "./estado.ts";
 import { adquirirLock, conferirIdentidade, tentarLock, type FabricaConexaoLock, type LockColetor } from "./guardas.ts";
 import { ClientePortal, type OpcoesCliente } from "./http.ts";
@@ -132,25 +132,37 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
     const limitador = new Limitador(log, { ...o.limitador, sinal });
     const vigia = new VigiaPortal(sql, log, o.vigia);
     await vigia.carregar();
+    const verificarLock = async () => {
+      if (sinal.aborted) throw new ErroEncerrando();
+      if (!await lock?.verificar()) throw new ErroLockPerdido();
+    };
     const cliente = new ClientePortal(
-      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, cliente: config.clientePortal, vigia, ...o.http, sinal },
+      { baseUrl: portalUrl, timeoutMs: config.timeoutMs, cliente: config.clientePortal, vigia, ...o.http, sinal, antesDaTentativa: verificarLock },
       log,
       telemetria,
       limitador,
     );
     let identidadeGravada = false;
-    let sessao!: Sessao;
+    let precisaConciliar = false;
 
     /** Confere o lock; se perdido (conexão com o banco caiu), readquire e concilia a sessão. */
     const garantirLock = async () => {
       if (sinal.aborted) throw new ErroEncerrando();
-      if (lock && (await lock.verificar())) return;
-      log("guarda", "o lock do coletor se perdeu (a conexão com o banco caiu?): readquirindo antes de continuar");
-      await lock?.liberar();
-      lock = await adquirirLock(conexaoLock, log, { intervaloMs: iv.lockMs, sinal });
-      if (!lock) throw new ErroEncerrando();
-      log("guarda", "lock readquirido");
-      await sessao.conciliarAposLock();
+      if (!await lock?.verificar()) {
+        log("guarda", "o lock do coletor se perdeu (a conexão com o banco caiu?): readquirindo antes de continuar");
+        await lock?.liberar();
+        precisaConciliar = true;
+        lock = await adquirirLock(conexaoLock, log, { intervaloMs: iv.lockMs, sinal });
+        if (!lock) throw new ErroEncerrando();
+        log("guarda", "lock readquirido");
+      }
+      if (precisaConciliar) {
+        await sessao.conciliarAposLock();
+        await sinc.carregar();
+        estado.modo = null;
+        proximaConta = 0;
+        precisaConciliar = false;
+      }
     };
 
     /** Primeiro login ou renovação bem-sucedido: grava (ou confere de novo) a identidade, de forma atômica. */
@@ -162,18 +174,18 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       identidadeGravada = true;
     };
 
-    sessao = new Sessao(sql, cliente, log, telemetria, {
+    const sessao = new Sessao(sql, cliente, log, telemetria, {
       login: config.login,
       senha: config.senha,
       loginsPorHora: config.loginsPorHora,
       timeoutAuthMs: config.timeoutAuthMs,
       ...o.sessao,
-      antesDeAutenticar: garantirLock,
+      antesDeAutenticar: verificarLock,
       aoAutenticar: gravarIdentidade,
     });
     const portal = new Portal(cliente, sessao, log, telemetria, vigia);
     await sessao.carregar();
-    const sinc = new Sincronizador(sql, portal, log, () => estado.definirModo("operando", null), {
+    const sinc = new Sincronizador(sql, portal, log, () => estado.confirmarModo("operando"), {
       modo: config.modo,
       ritmo: config.ritmoIncremental,
       prefixoDados: config.prefixoDados,
@@ -181,6 +193,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
       margemMs: config.margemIncrementalMs,
       ociosoMaxMs: iv.cicloMs,
       ...o.sincronizador,
+      antesDeGravar: verificarLock,
     });
     await sinc.carregar();
     const trabalhando = () => estado.modo === "carga" || estado.modo === "operando";
@@ -199,7 +212,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
     };
 
     async function tratarErro(e: unknown): Promise<number> {
-      if (e instanceof ErroEncerrando || sinal.aborted) return 0;
+      if (e instanceof ErroEncerrando || e instanceof ErroLockPerdido || sinal.aborted) return 0;
       if (e instanceof ErroConta) {
         await estado.definirModo("espera", motivoConta(e.codigo));
         return iv.esperaMs;
@@ -227,6 +240,7 @@ export async function executarColetor(o: OpcoesColetor): Promise<void> {
         await garantirLock();
         if (!trabalhando() || Date.now() >= proximaConta) {
           const conta = await portal.estadoConta();
+          await verificarLock();
           proximaConta = Date.now() + iv.contaMs;
           await gravarIdentidade(); // sessão reaproveitada sem login nem renovação
           await aplicarConta(conta);

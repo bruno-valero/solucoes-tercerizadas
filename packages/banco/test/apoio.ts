@@ -27,7 +27,7 @@ export function urlDoBanco(nome: string): string {
 /** Roda o migrador de verdade (o mesmo do serviço `migrar`) contra `url`. */
 export function rodarMigrador(url: string): Promise<{ codigo: number | null; saida: string }> {
   return new Promise((resolver, rejeitar) => {
-    const p = spawn(process.execPath, [MIGRADOR], { env: { ...process.env, DATABASE_URL: url }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(process.execPath, [MIGRADOR], { env: { ...process.env, DATABASE_URL: url }, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
     let saida = "";
     p.stdout.on("data", (b) => (saida += b));
     p.stderr.on("data", (b) => (saida += b));
@@ -38,7 +38,7 @@ export function rodarMigrador(url: string): Promise<{ codigo: number | null; sai
 
 let admin: Conexao | undefined;
 function conexaoAdmin(): Conexao {
-  admin ??= criarConexao(URL_TESTE, { max: 2 });
+  admin ??= criarConexao(URL_TESTE, { max: 2, connection: { statement_timeout: 20_000 } });
   return admin;
 }
 
@@ -55,7 +55,7 @@ async function criarDe(modelo: string | null): Promise<BancoTeste> {
   const a = conexaoAdmin();
   await a.unsafe(modelo ? `create database ${nome} template ${modelo}` : `create database ${nome}`);
   const url = urlDoBanco(nome);
-  const sql = criarConexao(url, { max: 5 });
+  const sql = criarConexao(url, { max: 5, connection: { statement_timeout: 10_000 } });
   return {
     url,
     sql,

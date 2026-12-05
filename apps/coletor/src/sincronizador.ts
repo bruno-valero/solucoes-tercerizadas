@@ -11,8 +11,7 @@
  *   3. detalhes de mudanças vistas pelo incremental (fila, prioridade 1);
  *   4. próxima página da fase A;
  *   5. demais detalhes (fila, prioridades 2–4: não finais, finais, reconciliação).
- * A fase A vem antes dos detalhes 2–4 (desvio consciente da ordem "fila 1–4 > fase A"): a lista traz
- * todos os campos de todas as entregas em ~1 min; os históricos (1 requisição cada) vêm depois.
+ * A fase A vem antes dos detalhes 2–4, para a lista ficar disponível enquanto a fila de históricos roda.
  *
  * Princípio de paginação (docs/modelo/paginacao.md): offset em ordem DECRESCENTE de um campo que só
  * cresce. Fase A por `-criado_em` (nada existente é pulado; remoção acima do cursor e empates
@@ -20,7 +19,7 @@
  */
 import type { Conexao } from "@rotacerta/banco";
 import { ListaEntregasBruta } from "@rotacerta/contratos";
-import { ErroConta, ErroEncerrando, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
+import { ErroConta, ErroEncerrando, ErroLockPerdido, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
 import { registrarAlerta, type Sql } from "./estado.ts";
 import { enfileirar, Fila, type ItemFila, type OpcoesFila, type PedidoDetalhe } from "./fila.ts";
 import type { Log } from "./log.ts";
@@ -55,6 +54,7 @@ export interface OpcoesSincronizador {
   fila?: OpcoesFila;
   /** Detector de mudança técnica: sinal de contrato e "normal" das rotas de dados. */
   vigia?: VigiaPortal;
+  antesDeGravar?: () => Promise<void>;
 }
 
 interface EstadoCarga {
@@ -68,21 +68,26 @@ interface EstadoCarga {
 }
 
 /** Erros do portal inteiro (não do item): adiam o item sem contar tentativa e sobem para o laço. */
-const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca"]);
+const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca", "http_5xx"]);
 
 const fmt = (n: number) => n.toLocaleString("pt-BR");
+
+function pedidoRegressao(res: ResultadoLista): PedidoDetalhe {
+  return { codigo: res.codigo, prioridade: 1, motivo: "regressao", regressaoEm: res.atualizadoMs ?? undefined };
+}
 
 export class Sincronizador {
   readonly #sql: Conexao;
   readonly #portal: Portal;
   readonly #log: Log;
   readonly #fila: Fila;
-  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "ritmo" | "incrementalMs" | "vigia">>;
+  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "ritmo" | "incrementalMs" | "vigia" | "antesDeGravar">>;
+  readonly #antesDeGravar: (() => Promise<void>) | undefined;
   readonly #vigia: VigiaPortal | undefined;
   readonly #modo: ModoRitmo;
   readonly #ritmo: ConfigRitmo;
   readonly #faixaFixa: [number, number] | null;
-  /** Início do último ciclo do incremental e o sorteio do jitter para o próximo. */
+  /** Fim da última tentativa de ciclo e o sorteio do jitter para o próximo. */
   #ultimoCicloEm = 0;
   #sorteio = Math.random();
   /** `atividade_interface.ativa_em`, relido no máximo a cada 2 s. */
@@ -90,7 +95,7 @@ export class Sincronizador {
   #interfaceLidaEm = 0;
   /** Quando o incremental viu a última mudança (entrada da política de ritmo). */
   #ultimaMudancaEm: number | null = null;
-  readonly #aoConcluirCarga: () => Promise<void>;
+  readonly #aoConcluirCarga: () => void;
   #c: EstadoCarga = { concluida: false, offset: 0, totalInicial: null, iniciadaEm: null, complementar: false, varreduraId: 0, marca: null };
   #porPagina: number;
   // Progresso (só para o log).
@@ -104,7 +109,7 @@ export class Sincronizador {
   #complementares = 0;
   #vaziaAvisada = 0;
 
-  constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => Promise<void>, opcoes: OpcoesSincronizador = {}) {
+  constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => void, opcoes: OpcoesSincronizador = {}) {
     this.#sql = sql;
     this.#portal = portal;
     this.#log = log;
@@ -114,6 +119,7 @@ export class Sincronizador {
     this.#ritmo = opcoes.ritmo ?? RITMO_PADRAO;
     this.#faixaFixa = opcoes.incrementalMs ?? null;
     this.#vigia = opcoes.vigia;
+    this.#antesDeGravar = opcoes.antesDeGravar;
     this.#o = {
       margemMs: opcoes.margemMs ?? 300_000,
       prefixoDados: opcoes.prefixoDados ?? "/v2",
@@ -142,12 +148,14 @@ export class Sincronizador {
         fase_a_total_inicial: number | null;
         fase_a_iniciada_em: Date | null;
         fase_a_complementar: boolean;
+        fase_a_passadas_complementares: number;
         varredura_id: number;
         marca_incremental: Date | null;
       }[]
-    >`select fase_a_concluida, fase_a_offset, fase_a_total_inicial, fase_a_iniciada_em, fase_a_complementar,
+    >`select fase_a_concluida, fase_a_offset, fase_a_total_inicial, fase_a_iniciada_em, fase_a_complementar, fase_a_passadas_complementares,
         varredura_id, marca_incremental from estado_coletor where id = 1`;
     if (!l) return;
+    this.#complementares = l.fase_a_passadas_complementares;
     this.#c = {
       concluida: l.fase_a_concluida,
       offset: l.fase_a_offset,
@@ -166,7 +174,13 @@ export class Sincronizador {
     let item = await this.#fila.proximo(0, 0);
     if (item) return this.#detalhe(item);
     if (this.#c.marca !== null && Date.now() >= (await this.#proximoIncremental())) {
-      await this.#incremental();
+      try {
+        await this.#incremental();
+      } finally {
+        // Um ciclo lento deixa tempo para avançar a fase A ou consumir a fila.
+        this.#ultimoCicloEm = Date.now();
+        this.#sorteio = Math.random();
+      }
       return 0;
     }
     item = await this.#fila.proximo(1, 1);
@@ -201,6 +215,7 @@ export class Sincronizador {
     if (this.#c.iniciadaEm === null && this.#c.offset === 0 && this.#paginasLidas === 0) {
       const [l] = await this.#sql<{ varredura_id: number }[]>`
         update estado_coletor set varredura_id = varredura_id + 1, fase_a_offset = 0, fase_a_complementar = false,
+          fase_a_passadas_complementares = 0,
           varredura_teve_erro = false, varredura_iniciada_em = now(), atualizado_em = now()
         where id = 1 returning varredura_id`;
       this.#c.varreduraId = l!.varredura_id;
@@ -210,33 +225,31 @@ export class Sincronizador {
     const pp = this.#porPagina;
     const pagina = Math.floor(this.#c.offset / pp) + 1;
     const r = await this.#portal.obterResposta("lista", `${this.#o.prefixoDados}/entregas?ordenar=-criado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}`);
+    await this.#antesDeGravar?.();
     const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
     this.#porPagina = env.por_pagina;
     const inicioPagina = (pagina - 1) * env.por_pagina;
     // Se o por_pagina mudou e o offset ficou no meio de uma página, os já lidos são relidos (o upsert é idempotente).
     const itens = env.itens;
 
-    if (this.#c.offset === 0 || this.#c.totalInicial === null) this.#c.totalInicial = env.total;
-    if (this.#c.iniciadaEm === null) {
-      // Relógio do portal: a marca do incremental começa aqui, para ele cobrir o que mudar durante a carga.
-      this.#c.iniciadaEm = new Date(r.dataPortalMs ?? r.recebidaEmMs);
-      this.#c.marca ??= this.#c.iniciadaEm.getTime();
-      this.#ultimoCicloEm = Date.now(); // o primeiro ciclo vem um intervalo depois da 1ª página
-    }
+    const totalInicial = this.#c.offset === 0 ? env.total : this.#c.totalInicial ?? env.total;
+    const iniciadaEm = this.#c.iniciadaEm ?? new Date(r.dataPortalMs ?? r.recebidaEmMs);
+    const marca = this.#c.marca ?? iniciadaEm.getTime();
     const resultados = await this.#gravarPagina(itens, this.#c.varreduraId, (res) =>
       res.regressao
-        ? { codigo: res.codigo, prioridade: 1, motivo: "regressao" }
+        ? pedidoRegressao(res)
         : res.pendente
           ? { codigo: res.codigo, prioridade: res.final ? 3 : 2, ordem: -(res.criadoMs ?? 0) / 1000, motivo: "carga" }
           : null,
     );
-    const novoOffset = inicioPagina + itens.length;
-    this.#c.offset = Math.max(this.#c.offset, novoOffset);
+    const novoOffset = Math.max(this.#c.offset, inicioPagina + itens.length);
     await this.#sql`
-      update estado_coletor set fase_a_offset = ${this.#c.offset}, fase_a_total_inicial = ${this.#c.totalInicial},
-        fase_a_iniciada_em = ${this.#c.iniciadaEm}, marca_incremental = ${this.#c.marca === null ? null : new Date(this.#c.marca)},
+      update estado_coletor set fase_a_offset = ${novoOffset}, fase_a_total_inicial = ${totalInicial},
+        fase_a_iniciada_em = ${iniciadaEm}, marca_incremental = ${new Date(marca)},
         atualizado_em = now()
       where id = 1`;
+    if (this.#c.iniciadaEm === null) this.#ultimoCicloEm = Date.now();
+    Object.assign(this.#c, { offset: novoOffset, totalInicial, iniciadaEm, marca });
     this.#paginasLidas++;
     if (resultados.some((x) => x !== null)) this.#filaTinhaItens = true;
 
@@ -260,7 +273,7 @@ export class Sincronizador {
   /**
    * Autoverificação (critério explícito de "carga completa"): códigos distintos vistos nesta
    * varredura ≥ `total` do início da passada. Faltando (remoção acima do cursor, empate instável),
-   * uma passada complementar com a MESMA varredura (a contagem é a união). Se ainda faltar, conclui
+   * até três passadas complementares com a mesma varredura (a contagem é a união). Se ainda faltar, conclui
    * com alerta: a reconciliação (etapa 9) completa.
    */
   async #autoverificar(totalFinal: number): Promise<void> {
@@ -272,12 +285,15 @@ export class Sincronizador {
       return this.#concluirCarga();
     }
     if (this.#complementares < this.#o.maxComplementares) {
-      this.#complementares++;
-      this.#log("carga", `autoverificação: ${fmt(vistos)} de ${fmt(esperado)} vistas; faltam ${esperado - vistos}: passada complementar ${this.#complementares}/${this.#o.maxComplementares}`);
+      const passadas = this.#complementares + 1;
+      await this.#sql`
+        update estado_coletor set fase_a_complementar = true, fase_a_offset = 0, fase_a_total_inicial = null,
+          fase_a_passadas_complementares = ${passadas}, atualizado_em = now() where id = 1`;
+      this.#complementares = passadas;
+      this.#log("carga", `autoverificação: ${fmt(vistos)} de ${fmt(esperado)} vistas; faltam ${esperado - vistos}: passada complementar ${passadas}/${this.#o.maxComplementares}`);
       this.#c.complementar = true;
       this.#c.offset = 0;
       this.#c.totalInicial = null;
-      await this.#sql`update estado_coletor set fase_a_complementar = true, fase_a_offset = 0, atualizado_em = now() where id = 1`;
       return;
     }
     this.#log("carga", `autoverificação: ainda faltam ${esperado - vistos} depois de ${this.#complementares} passada(s) complementar(es); a reconciliação completa (alerta aberto)`);
@@ -286,12 +302,12 @@ export class Sincronizador {
   }
 
   async #concluirCarga(): Promise<void> {
-    this.#c.concluida = true;
     await this.#sql`
-      update estado_coletor set fase_a_concluida = true, varredura_offset = null, ultima_reconciliacao_em = now(),
+      update estado_coletor set fase_a_concluida = true, varredura_offset = null, modo = 'operando', motivo_modo = null,
         atualizado_em = now()
       where id = 1`;
-    await this.#aoConcluirCarga();
+    this.#c.concluida = true;
+    this.#aoConcluirCarga();
   }
 
   /** Grava os itens de uma página numa transação (uma savepoint por item) e enfileira os detalhes. */
@@ -303,6 +319,7 @@ export class Sincronizador {
     const resultados: (ResultadoLista | null)[] = [];
     await this.#sql.begin(async (tx) => {
       const pedidos: PedidoDetalhe[] = [];
+      const confirmadosNaLista: string[] = [];
       for (const bruto of itens) {
         try {
           const r = await tx.savepoint((sp) => gravarDaLista(sp, bruto, varreduraId));
@@ -313,13 +330,20 @@ export class Sincronizador {
           }
           if (r.formatoInesperado) this.#log("gravacao", `${r.codigo}: formato inesperado em ${(await this.#camposInvalidos(tx, r.codigo)).join(", ")} (bruto guardado)`);
           if (r.regressao) this.#log("gravacao", `${r.codigo}: atualizado_em regrediu na lista; o detalhe vai confirmar`);
+          else if (r.atualizadoMs !== null) confirmadosNaLista.push(r.codigo);
           const p = pedido(r);
           if (p) pedidos.push(p);
         } catch (e) {
-          // Um item nunca derruba a página.
+          // Um dado inválido isola o item. Falhas do banco devem repetir a página.
+          const codigo = (e as { code?: string }).code;
+          if (!codigo || !/^(22|23)/.test(codigo)) throw e;
           resultados.push(null);
           this.#log("gravacao", `item ignorado por erro ao gravar: ${(e as Error).message}`);
         }
+      }
+      if (confirmadosNaLista.length > 0) {
+        await tx`update fila_detalhes set regressao_atualizado_em = null
+          where regressao_atualizado_em is not null and codigo_rastreio in ${tx(confirmadosNaLista)}`;
       }
       await enfileirar(tx, pedidos);
     });
@@ -359,15 +383,20 @@ export class Sincronizador {
     const codigo = item.codigo_rastreio;
     try {
       const r = await this.#portal.obterResposta("detalhe", `${this.#o.prefixoDados}/entregas/${encodeURIComponent(codigo)}`, { aceitar404: true });
+      await this.#antesDeGravar?.();
       if (r.status === 404) {
         // Candidata a ausente: só a reconciliação (varredura completa sem erro + 404) a marca.
         this.#log("detalhes", `${codigo}: 404 no detalhe; candidata a ausente (a reconciliação decide)`);
         await this.#fila.concluir(item);
         return 0;
       }
-      const g = await gravarDetalhe(this.#sql, r.corpo);
-      await this.#fila.concluir(item);
+      const g = await gravarDetalhe(this.#sql, r.corpo, { codigoEsperado: codigo, regressaoEm: item.regressao_atualizado_em });
       await this.#vigia?.normal("detalhe").catch(() => {});
+      if (g.pendente) {
+        await this.#fila.adiar(item, 5_000);
+        return 0;
+      }
+      await this.#fila.concluir(item);
       this.#detalhesFeitos++;
       if (g.regressaoConfirmada) this.#log("gravacao", `${codigo}: regressão de atualizado_em confirmada pelo detalhe; o portal vence (alerta aberto)`);
       for (const a of g.alertas.filter((x) => !x.startsWith("regressao:"))) this.#log("gravacao", `alerta de fidelidade: ${a}`);
@@ -375,15 +404,15 @@ export class Sincronizador {
       await this.#progressoDetalhes();
       return 0;
     } catch (e) {
-      if (e instanceof ErroEncerrando || e instanceof ErroConta || e instanceof ErroLoginBloqueado) throw e;
+      if (e instanceof ErroEncerrando || e instanceof ErroLockPerdido || e instanceof ErroConta || e instanceof ErroLoginBloqueado) throw e;
       if (e instanceof ErroPortal && FALHAS_DO_PORTAL.has(e.tipo)) {
         await this.#fila.adiar(item, 5_000);
         throw e; // o portal está fora: o laço faz o backoff
       }
-      const msg = (e as Error)?.message ?? String(e);
+      if (!(e instanceof ErroPortal)) throw e;
+      const msg = e.message;
       const esgotou = await this.#fila.falhar(item, msg);
       this.#log("detalhes", `${codigo}: falha no detalhe (${msg})${esgotou ? "; tentativas esgotadas (reabre se a entrega mudar ou a interface pedir)" : "; nova tentativa mais tarde"}`);
-      if (e instanceof ErroPortal && e.tipo === "http_5xx") throw e; // 5xx persistente: o laço também espera
       return 0;
     }
   }
@@ -426,8 +455,6 @@ export class Sincronizador {
   }
 
   async #incremental(): Promise<void> {
-    this.#ultimoCicloEm = Date.now();
-    this.#sorteio = Math.random();
     const marca = this.#c.marca as number;
     const desde = marca - this.#o.margemMs;
     const desdeIso = encodeURIComponent(new Date(desde).toISOString());
@@ -441,11 +468,12 @@ export class Sincronizador {
         "lista",
         `${this.#o.prefixoDados}/entregas?ordenar=-atualizado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}&atualizado_desde=${desdeIso}`,
       );
+      await this.#antesDeGravar?.();
       const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
       relogioPortal = r.dataPortalMs ?? relogioPortal;
       let abaixo = false;
       const resultados = await this.#gravarPagina(env.itens, null, (res) => {
-        if (res.regressao) return { codigo: res.codigo, prioridade: 1, motivo: "regressao" };
+        if (res.regressao) return pedidoRegressao(res);
         return res.pendente && res.visivel ? { codigo: res.codigo, prioridade: 1, motivo: "incremental" } : null;
       });
       for (const res of resultados) {
@@ -466,11 +494,12 @@ export class Sincronizador {
     }
     // A marca avança para o maior atualizado_em visto, limitada pelo relógio do portal (data futura não a cega).
     const limite = relogioPortal ?? Date.now();
-    const nova = Math.min(maior, limite);
-    if (nova > marca) this.#c.marca = nova;
+    const nova = Math.max(marca, Math.min(maior, limite));
+    await this.#antesDeGravar?.();
     await this.#sql`
-      update estado_coletor set marca_incremental = ${new Date(this.#c.marca as number)}, ultimo_ciclo_em = now(), atualizado_em = now()
+      update estado_coletor set marca_incremental = ${new Date(nova)}, ultimo_ciclo_em = now(), atualizado_em = now()
       where id = 1`;
+    this.#c.marca = nova;
     if (mudancas.length > 0) {
       this.#ultimaMudancaEm = Date.now();
       const lista = mudancas.slice(0, 5).join("; ") + (mudancas.length > 5 ? `; e mais ${mudancas.length - 5}` : "");

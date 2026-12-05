@@ -65,8 +65,7 @@ async function cenario(
     console.log("pg_stat_activity:", JSON.stringify(atividade, null, 1));
     throw e;
   } finally {
-    await c.parar();
-    await amb.fechar();
+    try { await c.parar(); } finally { await amb.fechar(); }
   }
 }
 
@@ -89,14 +88,13 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
       const lista = amb.portal.controle.entregas().sort((a, b) => Date.parse(b.criado_em as string) - Date.parse(a.criado_em as string));
       removida = lista[0]!.codigo_rastreio as string;
       amb.portal.controle.dados.removerEntrega({ codigo: removida });
-      await esperarConvergencia(amb);
+      await esperarConvergencia(amb, 60_000, new Set([removida]));
       assert.ok(amb.log.linhas.some((l) => /passada complementar/.test(l)), "passada complementar");
       assert.ok(amb.log.linhas.some((l) => /autoverificação ok/.test(l)));
       const [{ n }] = await amb.banco.sql<{ n: number }[]>`select count(*) as n from entregas`;
       assert.equal(n, amb.portal.controle.estado().entregas + 1, "a removida continua no banco (ausência é da reconciliação, etapa 9)");
     } finally {
-      await c.parar();
-      await amb.fechar();
+      try { await c.parar(); } finally { await amb.fechar(); }
     }
   });
 
@@ -201,8 +199,7 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
       assert.equal(depois!.s.getTime(), antes!.s.getTime(), "nada visível mudou");
       assert.deepEqual(await divergencias(amb), []);
     } finally {
-      await c.parar();
-      await amb.fechar();
+      try { await c.parar(); } finally { await amb.fechar(); }
     }
   });
 
@@ -210,7 +207,7 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
     await cenario({}, async (amb) => {
       await noMeioDaCarga(amb);
       amb.portal.controle.sessoes.invalidarTodas();
-      await esperarAte(() => amb.requisicoes("login") >= 2, 10_000, "novo login");
+      await esperarAte(() => amb.log.linhas.filter((linha) => /\[sessao\] login ok/.test(linha)).length >= 2, 10_000, "novo login bem-sucedido");
     });
   });
 
@@ -240,10 +237,9 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
       const listas = amb.requisicoes("lista");
       await esperarAte(() => amb.requisicoes("lista") >= listas + 5, 10_000, "ciclos do incremental");
       // Esperado, não falha: a divergência fica até a reconciliação por hash (etapa 9) passar.
-      assert.deepEqual(await divergencias(amb), [`${m.codigo}: campos do contrato diferentes`]);
+      assert.deepEqual(await divergencias(amb), [`${m.codigo}: campos do contrato diferentes`, `${m.codigo}: colunas tipadas diferentes`]);
     } finally {
-      await c.parar();
-      await amb.fechar();
+      try { await c.parar(); } finally { await amb.fechar(); }
     }
   });
 });

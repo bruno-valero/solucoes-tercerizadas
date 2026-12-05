@@ -110,8 +110,8 @@ export class VigiaPortal {
     e.primeiroEm = null;
     this.#jaRespondeu.add(rota);
     if (e.alertaAberto) {
-      e.alertaAberto = false;
       await this.#sql`update alertas set resolvido_em = now() where chave = ${`mudanca_no_portal:${rota}`} and resolvido_em is null`;
+      e.alertaAberto = false;
       this.#log("portal", `a rota ${rota} voltou a responder normalmente: alerta de mudança técnica resolvido`);
     }
   }
@@ -124,7 +124,6 @@ export class VigiaPortal {
     e.primeiroEm ??= agora;
     if (e.alertaAberto || e.seguidos < this.#ocorrencias || agora - e.primeiroEm < this.#minimoMs) return;
     if (s.codigo !== "cliente_nao_suportado" && !this.#outrasSaudaveis(rota, agora)) return;
-    e.alertaAberto = true;
     const evidencia = truncar(s.evidencia, 200);
     await registrarAlerta(this.#sql, `mudanca_no_portal:${rota}`, "mudanca_no_portal", {
       rota,
@@ -133,6 +132,7 @@ export class VigiaPortal {
       evidencia,
       desde: new Date(e.primeiroEm).toISOString(),
     });
+    e.alertaAberto = true;
     this.#log(
       "portal",
       `o portal parece ter mudado na rota ${rota}: ${s.codigo} (${s.status}: ${evidencia}) em ${e.seguidos} tentativas seguidas desde ` +
@@ -155,12 +155,12 @@ export class VigiaPortal {
     if (!deprecation && !sunset) return;
     const chave = `${deprecation ?? ""}|${sunset ?? ""}`;
     if (this.#descontinuacaoAvisada.has(chave)) return;
-    this.#descontinuacaoAvisada.add(chave);
     await registrarAlerta(this.#sql, "portal_descontinuacao", "portal_descontinuacao", {
       rota,
       deprecation: deprecation ? truncar(deprecation, 100) : null,
       sunset: sunset ? truncar(sunset, 100) : null,
     });
+    this.#descontinuacaoAvisada.add(chave);
     this.#log(
       "portal",
       `aviso: o portal anunciou descontinuação na rota ${rota} (Deprecation: ${truncar(deprecation ?? "-", 60)}; Sunset: ${truncar(sunset ?? "-", 60)})`,

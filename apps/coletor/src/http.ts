@@ -10,7 +10,7 @@
  *   `tentativas`; depois, `ErroPortal`. O 503 em HTML (manutenção) é tratado sem exigir JSON.
  * - Os demais status (2xx, 3xx, 4xx) voltam para quem chamou, que decide o que significam.
  *
- * Saúde da rota: 2xx e 404 contam como `ok`; 3xx e os demais 4xx como `falhando`; 401 e 403 não
+ * Saúde da rota: 2xx e 404 de entrega inexistente contam como `ok`; 3xx e os demais 4xx como `falhando`; 401 e 403 não
  * mexem na saúde (são sessão e conta, tratados por quem chamou); 429 é `limitada`.
  *
  * Cookie `rc_rt`: o portal o troca a cada renovação e invalida o anterior. Por isso o cookie
@@ -83,6 +83,7 @@ export interface OpcoesCliente {
   cliente?: string;
   /** Detector de mudança técnica (mudanca.ts). */
   vigia?: VigiaPortal;
+  antesDaTentativa?: () => Promise<void>;
 }
 
 type Tentativa =
@@ -102,6 +103,7 @@ export class ClientePortal {
   readonly #sinal: AbortSignal | undefined;
   readonly #cliente: string;
   readonly #vigia: VigiaPortal | undefined;
+  readonly #antesDaTentativa: (() => Promise<void>) | undefined;
 
   constructor(opcoes: OpcoesCliente, log: Log, telemetria: Telemetria, limitador: Limitador) {
     this.#base = opcoes.baseUrl.replace(/\/+$/, "") + PREFIXO_API;
@@ -116,6 +118,7 @@ export class ClientePortal {
     this.#sinal = opcoes.sinal;
     this.#cliente = opcoes.cliente ?? CLIENTE_PORTAL;
     this.#vigia = opcoes.vigia;
+    this.#antesDaTentativa = opcoes.antesDaTentativa;
   }
 
   get limitador(): Limitador {
@@ -193,14 +196,17 @@ export class ClientePortal {
     }
   }
 
-  /** 2xx e 404 = ok; 401/403 = sessão/conta (sem efeito na saúde); 3xx e demais 4xx = falhando. */
+  /** 404 estrutural degrada a rota sem avançar seu último sucesso. */
   async #registrarSaude(rota: RotaSaude, r: RespostaPortal): Promise<void> {
-    if ((r.status >= 200 && r.status < 300) || r.status === 404) return this.#telemetria.sucesso(rota, r.latenciaMs);
+    if ((r.status >= 200 && r.status < 300) || (rota === "detalhe" && r.status === 404 && !ehRotaInexistente(r.corpo))) {
+      return this.#telemetria.sucesso(rota, r.latenciaMs);
+    }
     if (r.status === 401 || r.status === 403) return;
     await this.#telemetria.falha(rota, `${r.status} ${codigoErro(r.corpo) ?? ""}`.trim());
   }
 
   async #tentar(p: PedidoPortal, n429: number): Promise<Tentativa> {
+    await this.#antesDaTentativa?.();
     const cabecalhos: Record<string, string> = {
       Accept: "application/json",
       "X-RC-Client": this.#cliente,
@@ -229,7 +235,6 @@ export class ClientePortal {
       return falhaDeRede(e, timeoutMs);
     }
     this.#limitador.observar(res.headers);
-    await this.#vigia?.cabecalhos(p.rota, res.headers).catch(() => {});
 
     // 429 que será repetido: pausa o limitador AGORA, antes de liberar a fila para a próxima.
     let espera: ReturnType<typeof espera429> | undefined;
@@ -241,6 +246,7 @@ export class ClientePortal {
 
     const novo = extrairCookie(res.headers.getSetCookie());
     if (novo && p.aoReceberCookie) await p.aoReceberCookie(novo.valor, novo.maxAgeS);
+    await this.#vigia?.cabecalhos(p.rota, res.headers).catch(() => {});
 
     let texto: string;
     try {

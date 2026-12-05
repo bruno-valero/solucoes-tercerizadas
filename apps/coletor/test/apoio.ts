@@ -46,14 +46,17 @@ export interface Pecas {
 
 /** Portal pequeno e rápido, com limites folgados (cada teste aperta o que precisa). */
 export async function criarAmbiente(opcoesPortal: OpcoesPortalFalso = {}): Promise<Ambiente> {
+  const banco = await criarBancoMigrado();
   const portal = await criarPortalFalso({
     totalGeradas: 30,
     diretorioBundle: null,
     limiteRequisicoes: { max: 1000, janelaMs: 2000 },
     limiteLogin: { max: 1000, janelaMs: 300_000 },
     ...opcoesPortal,
+  }).catch(async (erro: unknown) => {
+    await banco.apagar();
+    throw erro;
   });
-  const banco = await criarBancoMigrado();
   const log = criarLogMemoria();
   return {
     portal,
@@ -77,8 +80,11 @@ export async function criarAmbiente(opcoesPortal: OpcoesPortalFalso = {}): Promi
       return rota ? (r[rota] ?? 0) : Object.values(r).reduce((s, n) => s + n, 0);
     },
     async fechar() {
-      await portal.fechar();
-      await banco.apagar();
+      try {
+        await portal.fechar();
+      } finally {
+        await banco.apagar();
+      }
     },
   };
 }
@@ -119,6 +125,8 @@ export function rodarColetor(amb: Ambiente, o: Partial<OpcoesColetor> = {}) {
     telemetria: { descargaMs: 50 },
     ...o,
   });
+  // Observa a rejeição imediatamente e a devolve ao teste em parar().
+  void promessa.catch(() => {});
   return {
     promessa,
     async parar() {
@@ -206,6 +214,15 @@ const chaveOc = (o: unknown) => {
   return JSON.stringify([x.tipo ?? null, x.descricao ?? null, x.local ?? null, x.ocorrido_em ?? null]);
 };
 
+function normalizarDatas(objeto: Record<string, unknown>): Record<string, unknown> {
+  const normalizado = { ...objeto };
+  for (const campo of ["criado_em", "atualizado_em", "entregue_em", "ocorrido_em"]) {
+    const valor = objeto[campo];
+    if (typeof valor === "string" && Number.isFinite(Date.parse(valor))) normalizado[campo] = new Date(valor).toISOString();
+  }
+  return normalizado;
+}
+
 /**
  * Critério I11 (base = portal): para cada entrega do portal, uma linha no banco com o hash dos campos
  * do contrato igual ao do portal e o histórico igual (mesma ordem, sem lacunas nem duplicatas), sem
@@ -213,18 +230,26 @@ const chaveOc = (o: unknown) => {
  */
 export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set()): Promise<string[]> {
   const portal = amb.portal.controle.entregas();
-  const linhas = await amb.banco.sql<{ codigo_rastreio: string; hash_lista: string; historico_pendente: boolean }[]>`
-    select codigo_rastreio, hash_lista, historico_pendente from entregas`;
+  const linhas = await amb.banco.sql<{ codigo_rastreio: string; hash_lista: string; historico_pendente: boolean; tipado: Record<string, unknown> }[]>`
+    select codigo_rastreio, hash_lista, historico_pendente,
+      to_jsonb(e) || jsonb_build_object(
+        'destinatario', jsonb_build_object('nome', destinatario_nome, 'cidade', destinatario_cidade, 'uf', destinatario_uf),
+        'origem', jsonb_build_object('cidade', origem_cidade, 'uf', origem_uf)
+      ) as tipado from entregas e`;
   const porCodigo = new Map(linhas.map((l) => [l.codigo_rastreio, l]));
-  const ocs = await amb.banco.sql<{ codigo_rastreio: string; bruto: unknown }[]>`
-    select codigo_rastreio, bruto from ocorrencias order by codigo_rastreio, seq`;
+  const ocs = await amb.banco.sql<{ codigo_rastreio: string; tipo: string; descricao: string; local: string; ocorrido_em: Date }[]>`
+    select codigo_rastreio, tipo, descricao, local, ocorrido_em from ocorrencias order by codigo_rastreio, seq`;
   const historicos = new Map<string, string[]>();
   for (const o of ocs) {
     const h = historicos.get(o.codigo_rastreio) ?? [];
-    h.push(chaveOc(o.bruto));
+    h.push(chaveOc({ ...o, ocorrido_em: o.ocorrido_em?.toISOString() }));
     historicos.set(o.codigo_rastreio, h);
   }
   const problemas: string[] = [];
+  const codigosDoPortal = new Set(portal.map((p) => p.codigo_rastreio));
+  for (const { codigo_rastreio: codigo } of linhas) {
+    if (!codigosDoPortal.has(codigo) && !ignorar.has(codigo)) problemas.push(`${codigo}: existe só no banco`);
+  }
   for (const p of portal) {
     const codigo = p.codigo_rastreio as string;
     if (ignorar.has(codigo)) continue;
@@ -234,7 +259,10 @@ export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set
       continue;
     }
     if (l.hash_lista !== hashEntregaLista(p)) problemas.push(`${codigo}: campos do contrato diferentes`);
-    const esperado = (p.ocorrencias as unknown[]).map(chaveOc);
+    if (hashEntregaLista(normalizarDatas(l.tipado)) !== hashEntregaLista(normalizarDatas(p))) {
+      problemas.push(`${codigo}: colunas tipadas diferentes`);
+    }
+    const esperado = (p.ocorrencias as Record<string, unknown>[]).map((o) => chaveOc(normalizarDatas(o)));
     const guardado = historicos.get(codigo) ?? [];
     if (JSON.stringify(esperado) !== JSON.stringify(guardado)) {
       problemas.push(`${codigo}: histórico diferente (portal ${esperado.length}, banco ${guardado.length})`);

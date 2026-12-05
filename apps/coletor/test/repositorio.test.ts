@@ -147,7 +147,13 @@ describe("repositório", { skip: PULAR }, () => {
     const r = await gravarDaLista(b.sql, item("RCA", { status: "coletada", atualizado_em: OC2.ocorrido_em, ultima_ocorrencia: OC2 }), null);
     assert.equal(r!.regressao, true);
     assert.equal((await linha(b, "RCA")).status, "em_transferencia", "não aplicou");
-    const d = await gravarDetalhe(b.sql, { ...item("RCA", { status: "coletada" }), ocorrencias: [OC1, OC2] });
+    const detalhe = { ...item("RCA", { status: "coletada" }), ocorrencias: [OC1, OC2] };
+    const atrasado = await gravarDetalhe(b.sql, detalhe, { codigoEsperado: "RCA" });
+    assert.equal(atrasado.pendente, true);
+    assert.equal((await linha(b, "RCA")).status, "em_transferencia");
+    await assert.rejects(gravarDetalhe(b.sql, detalhe, { codigoEsperado: "OUTRA" }), /código de rastreio esperado/);
+    await assert.rejects(gravarDetalhe(b.sql, { ...detalhe, ocorrencias: [{ ...OC1, local: 42 }] }), /histórico fora do contrato/);
+    const d = await gravarDetalhe(b.sql, detalhe, { codigoEsperado: "RCA", regressaoEm: new Date(r!.atualizadoMs!) });
     assert.equal(d.regressaoConfirmada, true);
     const l = await linha(b, "RCA");
     assert.equal(l.status, "coletada");
@@ -164,5 +170,30 @@ describe("repositório", { skip: PULAR }, () => {
     assert.ok(d.alertas.includes("historico_ordem:RCDET"));
     const l = await linha(b, "RCDET");
     assert.equal("ocorrencias" in (l.bruto as Record<string, unknown>), false);
+  });
+
+  it("corrige o histórico invertido sem pendência nem alerta de reescrita", async () => {
+    const codigo = "RCREV";
+    const resumo = item(codigo, { status: "ocorrencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
+    const invertido = [OC3, OC2, OC1];
+    await gravarDaLista(b.sql, resumo, null);
+    // Simula uma sequência armazenada com alertas já abertos e o resumo do detalhe ainda divergente.
+    const anterior = await gravarDetalhe(b.sql, { ...resumo, ultima_ocorrencia: OC1, ocorrencias: invertido });
+    assert.equal(anterior.pendente, true);
+    assert.ok(anterior.alertas.includes(`historico_ordem:${codigo}`));
+
+    const corrigido = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: invertido });
+    assert.equal(corrigido.pendente, false);
+    assert.equal(corrigido.mudouHistorico, true);
+    assert.deepEqual(corrigido.alertas, []);
+    const eventos = await b.sql`select tipo, bruto from ocorrencias where codigo_rastreio = ${codigo} order by seq`;
+    assert.deepEqual(eventos.map(({ bruto }) => bruto), [OC1, OC2, OC3]);
+    const alertas = await b.sql`select tipo from alertas where codigo_rastreio = ${codigo} and resolvido_em is null`;
+    assert.equal(alertas.length, 0);
+    assert.equal((await gravarDaLista(b.sql, resumo, null))!.pendente, false);
+
+    const repetido = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: invertido });
+    assert.equal(repetido.mudouHistorico, false);
+    assert.equal(repetido.pendente, false);
   });
 });

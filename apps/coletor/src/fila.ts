@@ -18,6 +18,7 @@ export interface PedidoDetalhe {
   /** Desempate dentro da prioridade (menor primeiro). Ex.: −epoch(criado_em) = mais recentes primeiro. */
   ordem?: number;
   motivo: string;
+  regressaoEm?: number;
 }
 
 export interface ItemFila {
@@ -26,6 +27,7 @@ export interface ItemFila {
   versao: number;
   tentativas: number;
   motivo: string;
+  regressao_atualizado_em: Date | null;
 }
 
 export interface OpcoesFila {
@@ -49,6 +51,7 @@ export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[]): Promise<vo
     prioridade: p.prioridade,
     ordem: p.ordem ?? 0,
     motivo: p.motivo,
+    regressao_atualizado_em: p.regressaoEm === undefined ? null : new Date(p.regressaoEm),
   }));
   await sql`
     insert into fila_detalhes ${sql(linhas)}
@@ -56,6 +59,7 @@ export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[]): Promise<vo
       prioridade = least(fila_detalhes.prioridade, excluded.prioridade),
       ordem = case when excluded.prioridade < fila_detalhes.prioridade then excluded.ordem else fila_detalhes.ordem end,
       motivo = case when excluded.prioridade < fila_detalhes.prioridade then excluded.motivo else fila_detalhes.motivo end,
+      regressao_atualizado_em = coalesce(excluded.regressao_atualizado_em, fila_detalhes.regressao_atualizado_em),
       versao = fila_detalhes.versao + 1,
       solicitado_em = now(),
       estado = 'pendente',
@@ -83,7 +87,7 @@ export class Fila {
   /** O próximo item vencido com prioridade entre `min` e `max`, por (prioridade, ordem). */
   async proximo(min: number, max: number): Promise<ItemFila | undefined> {
     const [l] = await this.#sql<ItemFila[]>`
-      select codigo_rastreio, prioridade, versao, tentativas, motivo from fila_detalhes
+      select codigo_rastreio, prioridade, versao, tentativas, motivo, regressao_atualizado_em from fila_detalhes
       where estado = 'pendente' and proxima_tentativa_em <= now() and prioridade between ${min} and ${max}
       order by prioridade, ordem, proxima_tentativa_em
       limit 1`;
@@ -108,19 +112,19 @@ export class Fila {
     const tentativas = item.tentativas + 1;
     const esgotou = tentativas >= this.#maxTentativas;
     const ms = Math.min(this.#backoffTetoMs, this.#backoffBaseMs * 2 ** (tentativas - 1));
-    await this.#sql`
+    const resultado = await this.#sql`
       update fila_detalhes set tentativas = ${tentativas}, ultimo_erro = ${truncar(erro)},
         proxima_tentativa_em = now() + ${ms} * interval '1 millisecond',
         estado = ${esgotou ? "esgotada" : "pendente"}
-      where codigo_rastreio = ${item.codigo_rastreio}`;
-    return esgotou;
+      where codigo_rastreio = ${item.codigo_rastreio} and versao = ${item.versao}`;
+    return esgotou && resultado.count > 0;
   }
 
   /** Adia sem contar tentativa (falha do portal inteiro, não do item). */
   async adiar(item: ItemFila, ms: number): Promise<void> {
     await this.#sql`
       update fila_detalhes set proxima_tentativa_em = now() + ${ms} * interval '1 millisecond'
-      where codigo_rastreio = ${item.codigo_rastreio}`;
+      where codigo_rastreio = ${item.codigo_rastreio} and versao = ${item.versao}`;
   }
 
   async contar(): Promise<{ pendentes: number; esgotadas: number }> {

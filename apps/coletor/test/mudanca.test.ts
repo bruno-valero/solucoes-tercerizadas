@@ -131,10 +131,16 @@ describe("vigia de mudança técnica", { skip: PULAR }, () => {
       await v.normal("detalhe"); // como o sincronizador faz depois de gravar
       modoDetalhe = "nao_encontrado";
       assert.equal((await detalhe()).status, 404, "o 404 da aplicação é resposta normal (entrega sumiu)");
+      const saudeDetalhe = async () => (await amb.banco.sql<{ ultimo_sucesso_em: Date; estado: string }[]>`
+        select ultimo_sucesso_em, estado from saude_rotas where rota = 'detalhe'`)[0]!;
+      const ultimoSucesso = (await saudeDetalhe()).ultimo_sucesso_em;
       modoDetalhe = "rota";
       for (let i = 0; i < 3; i++) {
         await assert.rejects(detalhe(), (e: unknown) => e instanceof ErroPortal && e.tipo === "mudanca" && e.status === 404);
       }
+      const saude = await saudeDetalhe();
+      assert.equal(saude.ultimo_sucesso_em.getTime(), ultimoSucesso.getTime());
+      assert.equal(saude.estado, "falhando");
       assert.deepEqual((await alertas(amb.banco.sql)).map((a) => a.chave), ["mudanca_no_portal:detalhe"]);
 
       // Indisponibilidade (503 HTML) repetida: só saúde, nenhum sinal novo.

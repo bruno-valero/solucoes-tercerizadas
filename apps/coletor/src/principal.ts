@@ -31,15 +31,8 @@ for (const sinal of ["SIGTERM", "SIGINT"] as const) {
     }, Math.max(config.timeoutMs, config.timeoutAuthMs) + 5_000).unref();
   });
 }
-// Último recurso: registra e segue. O laço já trata os erros esperados; isto só pega bugs.
-process.on("unhandledRejection", (e) => log("coletor", `promessa rejeitada sem tratamento: ${(e as Error)?.stack ?? String(e)}`));
-// Exceção fora de promessa: só a do driver numa conexão que o banco derrubou é tolerada (a conexão
-// já foi dada como fechada e o laço reconecta). Qualquer outra é bug: registra e sai (o Compose reinicia).
+// O laço trata erros esperados. Se uma exceção escapar, o Compose retoma pelo último estado persistido.
 process.on("uncaughtException", (e) => {
-  if (e instanceof TypeError && /postgres\/src\/connection\.js/.test(e.stack ?? "")) {
-    log("banco", `erro interno do driver numa conexão derrubada (ignorado): ${e.message}`);
-    return;
-  }
   log("coletor", `exceção não tratada: ${e.stack ?? String(e)}`);
   process.exit(1);
 });

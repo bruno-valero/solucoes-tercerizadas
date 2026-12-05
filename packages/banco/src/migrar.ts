@@ -23,6 +23,15 @@ async function listarArquivos(): Promise<string[]> {
 
 const checksum = (conteudo: string) => createHash("sha256").update(conteudo).digest("hex");
 
+// Variantes históricas compatíveis com a 0001 restaurada e a migração 0002.
+const CHECKSUM_INICIAL = "a262085f03bba7b1aafc9d1754ba1e8678d175dcbaff4631610bcc20a651e14d";
+const CHECKSUMS_INICIAIS_COMPATIVEIS = new Set([
+  "a14fb8f410a0a5c914e06b60aff6a3527830801c75dbfccf896b41ad8bcc9585", // schema do ponto de controle 1
+  "e7b00da1b9cb0af223a7fc721ede927e511435872e7d6c9ae637f8b0ef86dd2a", // revisão de comentários do domínio
+  "5a9dd04925c4b203e38b138c2fc725ac44671018b0603b9d09af74b510210ce0", // antes do comentário sobre sincronizado_em
+  "4d936cacdce48083a86ad0f3db5fd0e62d0fe21b91dd951a265cbfb111249de4", // 6b criou atividade_interface na 0001
+]);
+
 async function migrar(): Promise<void> {
   const sql = criarConexao();
   // No primeiro boot com volume vazio o Postgres pode recusar conexões por alguns segundos.
@@ -58,12 +67,13 @@ async function migrar(): Promise<void> {
             `restaure o arquivo ou zere a base (make zerar) se ainda estiver em desenvolvimento`,
         );
       }
-      if (gravado !== null && gravado !== checksum(conteudo)) {
-        throw new Error(
-          `a migração ${nome} foi alterada depois de aplicada; crie uma nova migração ` +
-            `ou zere a base (make zerar) se ainda estiver em desenvolvimento`,
-        );
-      }
+      const atual = checksum(conteudo);
+      if (gravado === null || gravado === atual) continue;
+      if (nome === "0001_inicial.sql" && atual === CHECKSUM_INICIAL && CHECKSUMS_INICIAIS_COMPATIVEIS.has(gravado)) continue;
+      throw new Error(
+        `a migração ${nome} foi alterada depois de aplicada; crie uma nova migração ` +
+          `ou zere a base (make zerar) se ainda estiver em desenvolvimento`,
+      );
     }
 
     const nomesAplicados = new Set(aplicadas.map((l) => l.nome));

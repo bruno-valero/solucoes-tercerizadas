@@ -3,7 +3,10 @@
  * enquanto outro coletor segura o lock. A identidade é gravada no primeiro acesso bem-sucedido.
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { credencialVazia, lerConfig, normalizarUrl } from "../src/config.ts";
 import { CHAVE_LOCK_COLETOR, tentarLock } from "../src/guardas.ts";
 import { configDe, criarAmbiente, fabricaLock, esperarAte, esperarModo, modoAtual, PULAR, rodarColetor } from "./apoio.ts";
@@ -231,6 +234,66 @@ describe("guardas de partida", { skip: PULAR }, () => {
     } finally {
       await c.parar();
       await amb.fechar();
+    }
+  });
+
+  it("ponto de entrada: retoma após a perda de uma transação e da conexão do lock", async () => {
+    const amb = await criarAmbiente();
+    const sql = amb.banco.sql;
+    let log = "";
+    const iniciar = () => {
+      const processo = spawn(process.execPath, [fileURLToPath(new URL("../src/principal.ts", import.meta.url))], {
+        env: { ...process.env, DATABASE_URL: amb.banco.url, PORTAL_URL: amb.portal.url, RC_LOGIN: "demo", RC_SENHA: "demo123" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      processo.stdout.on("data", (b) => (log += b));
+      processo.stderr.on("data", (b) => (log += b));
+      return { processo, fechado: once(processo, "close") };
+    };
+    let atual: ReturnType<typeof iniciar> | undefined;
+    try {
+      await sql.unsafe(`create function pausar_entrega() returns trigger language plpgsql as $$
+        begin perform pg_sleep(30); return new; end $$;
+        create trigger pausar_entrega before insert on entregas for each row execute function pausar_entrega()`);
+      atual = iniciar();
+      let pid: number | undefined;
+      await esperarAte(async () => {
+        const [linha] = await sql<{ pid: number }[]>`select pid from pg_stat_activity
+          where datname = current_database() and wait_event = 'PgSleep'`;
+        pid = linha?.pid;
+        return pid !== undefined;
+      }, 10_000, "transação da carga suspensa");
+      await sql`select pg_terminate_backend(${pid!})`;
+      await sql`drop trigger pausar_entrega on entregas`;
+      await esperarAte(async () => atual!.processo.exitCode !== null || (await modoAtual(amb)).modo === "operando",
+        15_000, "retomada ou saída para o supervisor reiniciar");
+      if (atual.processo.exitCode !== null) {
+        assert.equal(atual.processo.exitCode, 1, log);
+        await atual.fechado;
+        atual = iniciar();
+        await esperarModo(amb, "operando");
+      }
+
+      await sql`select pg_terminate_backend(l.pid) from pg_locks l
+        where l.locktype = 'advisory' and l.objid = ${CHAVE_LOCK_COLETOR} and l.granted
+          and l.database = (select oid from pg_database where datname = current_database())`;
+      await esperarAte(() => log.includes("lock readquirido"), 10_000, "lock readquirido pelo ponto de entrada");
+      assert.equal(atual.processo.exitCode, null, log);
+      assert.equal(amb.requisicoes("login"), 1, "retomada reaproveitou a sessão");
+    } finally {
+      try {
+        if (atual && atual.processo.exitCode === null) {
+          const limite = setTimeout(() => atual!.processo.kill("SIGKILL"), 5_000);
+          try {
+            atual.processo.kill("SIGTERM");
+            await atual.fechado;
+          } finally {
+            clearTimeout(limite);
+          }
+        }
+      } finally {
+        await amb.fechar();
+      }
     }
   });
 });

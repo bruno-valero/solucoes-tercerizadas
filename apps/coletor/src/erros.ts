@@ -86,6 +86,13 @@ export class ErroEncerrando extends Error {
   }
 }
 
+export class ErroLockPerdido extends Error {
+  constructor() {
+    super("lock do coletor perdido durante o trabalho");
+    this.name = "ErroLockPerdido";
+  }
+}
+
 /** A base pertence a outro portal ou conta: modo parado. */
 export class ErroIdentidade extends Error {
   constructor(motivo: string) {

@@ -29,9 +29,14 @@ export class EstadoColetor {
 
   async definirModo(modo: Modo, motivo: string | null = null): Promise<void> {
     if (modo === this.modo && motivo === this.motivo) return;
-    const anterior = this.modo;
     await this.#sql`update estado_coletor set modo = ${modo}, motivo_modo = ${motivo}, atualizado_em = now() where id = 1`;
-    // Só depois de gravar: se o UPDATE falhar, a próxima chamada tenta de novo.
+    this.confirmarModo(modo, motivo);
+  }
+
+  /** Reflete e registra um modo que já foi persistido. */
+  confirmarModo(modo: Modo, motivo: string | null = null): void {
+    if (modo === this.modo && motivo === this.motivo) return;
+    const anterior = this.modo;
     this.modo = modo;
     this.motivo = motivo;
     const antes = anterior !== null && anterior !== modo ? ` (antes: ${anterior})` : "";
