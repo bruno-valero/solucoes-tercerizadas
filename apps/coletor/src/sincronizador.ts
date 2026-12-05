@@ -40,6 +40,8 @@ export interface OpcoesSincronizador {
   progressoMs?: number;
   /** Espera máxima quando não há trabalho. Padrão 2 s. */
   ociosoMaxMs?: number;
+  /** Passadas complementares da fase A enquanto faltar entrega (empates instáveis, remoções). Padrão 3. */
+  maxComplementares?: number;
   fila?: OpcoesFila;
 }
 
@@ -76,6 +78,7 @@ export class Sincronizador {
   #ultimoProgressoMs = 0;
   #filaTinhaItens = false;
   #avisouFuturo = false;
+  #complementares = 0;
 
   constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => Promise<void>, opcoes: OpcoesSincronizador = {}) {
     this.#sql = sql;
@@ -90,6 +93,7 @@ export class Sincronizador {
       porPagina: opcoes.porPagina ?? 50,
       progressoMs: opcoes.progressoMs ?? 10_000,
       ociosoMaxMs: opcoes.ociosoMaxMs ?? 2_000,
+      maxComplementares: opcoes.maxComplementares ?? 3,
     };
     this.#porPagina = this.#o.porPagina;
   }
@@ -237,15 +241,16 @@ export class Sincronizador {
       this.#log("carga", `autoverificação ok: ${fmt(vistos)} entregas distintas vistas ≥ total ${fmt(esperado)} (lista completa em ${duracao(Date.now() - this.#inicioCargaMs)})`);
       return this.#concluirCarga();
     }
-    if (!this.#c.complementar) {
-      this.#log("carga", `autoverificação: ${fmt(vistos)} de ${fmt(esperado)} vistas; faltam ${esperado - vistos}: passada complementar`);
+    if (this.#complementares < this.#o.maxComplementares) {
+      this.#complementares++;
+      this.#log("carga", `autoverificação: ${fmt(vistos)} de ${fmt(esperado)} vistas; faltam ${esperado - vistos}: passada complementar ${this.#complementares}/${this.#o.maxComplementares}`);
       this.#c.complementar = true;
       this.#c.offset = 0;
       this.#c.totalInicial = null;
       await this.#sql`update estado_coletor set fase_a_complementar = true, fase_a_offset = 0, atualizado_em = now() where id = 1`;
       return;
     }
-    this.#log("carga", `autoverificação: ainda faltam ${esperado - vistos} depois da passada complementar; a reconciliação completa (alerta aberto)`);
+    this.#log("carga", `autoverificação: ainda faltam ${esperado - vistos} depois de ${this.#complementares} passada(s) complementar(es); a reconciliação completa (alerta aberto)`);
     await registrarAlerta(this.#sql, "carga_incompleta", "carga_incompleta", { vistos, esperado, varredura: this.#c.varreduraId });
     await this.#concluirCarga();
   }
