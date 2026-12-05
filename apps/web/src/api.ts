@@ -51,9 +51,14 @@ export const listarEntregas = (f: FiltrosLista) => {
 
 export const buscarEntrega = (codigo: string) => pedir(`/api/entregas/${encodeURIComponent(codigo)}`, EntregaDetalheApi);
 
+/** `Content-Type: application/json` é exigido pela API (obriga o navegador a um preflight em pedidos de outra origem). */
 export const pedirAtualizacao = (codigo: string) =>
-  pedir(`/api/entregas/${encodeURIComponent(codigo)}/atualizar`, PedidoAtualizacaoApi, { method: "POST" });
+  pedir(`/api/entregas/${encodeURIComponent(codigo)}/atualizar`, PedidoAtualizacaoApi, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
 
-export const buscarStatus = () => pedir("/api/status", StatusApi);
+export const buscarStatus = (incluirAusentes: boolean) => pedir(`/api/status${incluirAusentes ? "?incluir_ausentes=true" : ""}`, StatusApi);
 
 export const buscarSincronizacao = () => pedir("/api/sincronizacao", SincronizacaoApi);

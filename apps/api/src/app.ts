@@ -20,12 +20,27 @@ export interface OpcoesApp {
   logger?: boolean;
 }
 
+/** Códigos de erro de rede/conexão do postgres.js e do Node, e classes 08 (conexão), 53 (recursos) e 57 (desligamento) do Postgres. */
+const CODIGOS_DE_CONEXAO = new Set([
+  "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND", "EPIPE",
+  "CONNECT_TIMEOUT", "CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED", "CONNECTION_CONNECT_TIMEOUT",
+]);
+export function ehErroDeConexao(erro: unknown): boolean {
+  const bruto = (erro as { code?: unknown } | null)?.code;
+  const codigo = typeof bruto === "string" ? bruto : "";
+  return CODIGOS_DE_CONEXAO.has(codigo) || /^(08|53|57)/.test(codigo);
+}
+
 export async function criarApp(sql: Conexao, opcoes: OpcoesApp = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: opcoes.logger ?? false });
 
   app.setErrorHandler((erro: Error & { statusCode?: number }, _req, resposta: FastifyReply) => {
     if (erro instanceof ErroHttp) {
       return resposta.code(erro.status).send({ erro: erro.codigo, mensagem: erro.message });
+    }
+    if (ehErroDeConexao(erro)) {
+      app.log.error({ erro }, "banco indisponível");
+      return resposta.code(503).send({ erro: "banco_indisponivel", mensagem: "Banco de dados indisponível." });
     }
     const status = erro.statusCode && erro.statusCode >= 400 && erro.statusCode < 500 ? erro.statusCode : 500;
     if (status === 500) app.log.error({ erro }, "erro interno");

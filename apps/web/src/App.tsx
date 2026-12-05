@@ -1,3 +1,4 @@
+import { ErroDaApi } from "./api.ts";
 import { Detalhe } from "./Detalhe.tsx";
 import { Lista } from "./Lista.tsx";
 import { Sincronizacao } from "./Sincronizacao.tsx";
@@ -60,9 +61,14 @@ export function App() {
 
 /** Resumo do coletor no topo, em todas as páginas: modo e há quanto tempo foi o último ciclo. */
 function EstadoDoColetor() {
-  const { data, isError } = useSincronizacao();
+  const { data, isError, error } = useSincronizacao();
   const agora = useAgora();
-  if (isError && !data) return <span className="pilula pilula-erro">API inacessível</span>;
+  if (isError && !data) {
+    // Distingue API fora do ar, banco indisponível (a API responde 503) e erro do servidor.
+    const status = error instanceof ErroDaApi ? error.status : 0;
+    const texto = status === 0 ? "API fora do ar" : status === 503 ? "Banco indisponível" : `Erro no servidor (${status})`;
+    return <span className="pilula pilula-erro">{texto}</span>;
+  }
   if (!data) return <span className="discreto">…</span>;
   const modo = data.coletor.modo;
   return (

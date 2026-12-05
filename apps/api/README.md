@@ -14,12 +14,14 @@ DATABASE_URL=postgres://... PORTA_API=3002 node apps/api/src/principal.ts   # ou
 
 | Método e rota | O que devolve |
 |---|---|
-| `GET /api/entregas` | `itens`, `pagina`, `por_pagina`, `total`, `total_paginas`, `atualizado_ate` (maior `sincronizado_em`, para a interface saber se algo mudou) |
-| `GET /api/entregas/:codigo` | Todos os campos, avisos (`historico_pendente`, `formato_inesperado` + `campos_invalidos`, `ausente_no_portal`), histórico completo por `seq` e alertas abertos da entrega. 404 se não existe |
-| `POST /api/entregas/:codigo/atualizar` | **A única escrita.** Pede o detalhe com prioridade 0 na `fila_detalhes` (regra do coletor: `LEAST(prioridade, 0)`, `versao + 1`, `esgotada` volta a `pendente`). Idempotente; 404 se o código não existe |
-| `GET /api/status` | Status distintos que existem no banco, com contagem (o filtro da interface vem daqui) |
+| `GET /api/entregas` | `itens`, `pagina`, `por_pagina`, `total`, `total_paginas`, `atualizado_ate` (maior `sincronizado_em`, para a interface saber se algo mudou). Lista, total e marca saem da mesma fotografia do banco (transação `repeatable read` somente leitura) |
+| `GET /api/entregas/:codigo` | Todos os campos, avisos (`historico_pendente`, `formato_inesperado` + `campos_invalidos`, `ausente_no_portal`), histórico completo por `seq`, alertas abertos da entrega e o `fila` dela (prioridade, estado, tentativas, `proxima_tentativa_em`). 404 se não existe |
+| `POST /api/entregas/:codigo/atualizar` | **A única escrita.** Pede o detalhe com prioridade 0 na `fila_detalhes`. Veja "Pedido de atualização" abaixo. 404 se o código não existe; 403 com `Sec-Fetch-Site: cross-site`; 415 sem `Content-Type: application/json` |
+| `GET /api/status` | Status distintos que existem no banco, com contagem (o filtro da interface vem daqui). `incluir_ausentes=true` conta também as ausentes, como a lista |
 | `GET /api/sincronizacao` | Modo e motivo do coletor, carga inicial, incremental, reconciliação, saúde por rota, fila por prioridade, contagem local × painel, alertas, contadores |
 | `GET /api/saude` | `{ ok, banco }` |
+
+Erros de conexão com o banco respondem **503** `banco_indisponivel` (e `/api/saude` também), para a interface distinguir "banco fora" de "erro do servidor" e de "API fora do ar".
 
 Parâmetros de `GET /api/entregas`: `status`, `busca`, `pagina` (>= 1), `por_pagina` (padrão 20, máximo 100), `ordenar` (`-criado_em` padrão, `-atualizado_em`, `atualizado_em`), `incluir_ausentes` (`true`). Parâmetro inválido responde 400. Erros são JSON `{ erro, mensagem }`.
 
@@ -31,8 +33,19 @@ Parâmetros de `GET /api/entregas`: `status`, `busca`, `pagina` (>= 1), `por_pag
 | Busca `ILIKE` por texto literal (`%`, `_` e `\` escapados) | Sem índice de propósito: ~3 mil linhas. O curinga do usuário não pode virar padrão SQL |
 | Entregas `ausente_no_portal` fora da lista, da contagem de status e da contagem local do painel por padrão | A contagem e a paginação ficam iguais às do portal |
 | Pedido de atualização num só `INSERT ... SELECT ... ON CONFLICT` | Sem corrida entre checar e gravar; código inexistente não insere nada (404) |
-| `sessao_portal` nunca é consultada; de `conta_estado` saem só 4 campos; chaves sensíveis de `contadores` são filtradas | Segredos nunca chegam ao navegador, mesmo se o coletor gravar algo a mais |
+| `sessao_portal` nunca é consultada; de `conta_estado` saem só 4 campos | Segredos nunca chegam ao navegador, mesmo se o coletor gravar algo a mais |
+| Segunda barreira em `seguranca.ts`: `ultimo_erro` (rotas e fila), `motivo_modo`, `portal_url` e `alertas.detalhes` passam por redação (JWT `eyJ...`, `Bearer`, `rc_rt=`, `Cookie`/`Set-Cookie`, `/envio/<link>` viram `<REDIGIDO>`); `detalhes` que não é objeto vira `{}`; `contadores` só sai com valores numéricos (aninhados achatados como `grupo.chave`) | O coletor não deveria gravar segredo em texto livre, mas a API não confia nisso; e um valor de forma inesperada não pode derrubar a validação da resposta |
 | Textos e números do banco saem anuláveis; `numeric` vira número | Uma entrega com formato inesperado aparece na lista em vez de derrubar a resposta |
+
+## Pedido de atualização
+
+| Regra | Motivo |
+|---|---|
+| O **efeito** é idempotente (uma linha por entrega, prioridade 0). A `versao` só sobe se o pedido anterior (pendente, prioridade 0) tem mais de 10 s | Cliques repetidos não mandam o coletor rebuscar a mesma entrega |
+| O backoff de uma linha `pendente` **não é furado**; a resposta traz `tentativas` e `proxima_tentativa_em` | Se o portal falhou para essa entrega, furar a espera seria ser mau cliente; a interface diz "nova tentativa às HH:MM:SS (o portal falhou para esta entrega)" |
+| `esgotada` volta a `pendente`, sem tentativas, para já | Pedido explícito da pessoa reabre a entrega |
+| Ao virar prioridade 0, `ordem = 0` | Dentro da prioridade 0 vale a chegada |
+| Recusa `Sec-Fetch-Site: cross-site` (403) e exige `Content-Type: application/json` (415) | Defesa contra pedido forjado por outra página: o tipo JSON força preflight |
 
 ## Dados de desenvolvimento
 
@@ -48,8 +61,8 @@ DATABASE_URL=... node apps/api/scripts/semear.ts --mutar         # semeia e muda
 ## Testes
 
 ```bash
-pnpm --filter @rotacerta/api test                                        # sem banco: só os testes puros
-DATABASE_URL_TESTE=postgres://.../teste pnpm --filter @rotacerta/api test  # com o banco de teste migrado
+pnpm --filter @rotacerta/api test                                              # sem banco: só os testes puros
+DATABASE_URL_TESTE=postgres://u:s@127.0.0.1:5547/rotacerta pnpm --filter @rotacerta/api test
 ```
 
-Sem `DATABASE_URL_TESTE` os testes de banco são pulados. **Com ela, o semeador apaga entregas, fila e alertas desse banco.** Os testes ficam num arquivo só porque compartilham o banco.
+`DATABASE_URL_TESTE` é só a URL do **servidor** Postgres. O apoio `packages/banco/test/apoio.ts` cria um banco temporário migrado (cópia de um modelo), o suíte o semeia e o apaga no fim: nenhum banco existente é tocado. Sem a variável, os testes de banco são pulados. Os testes de banco ficam num arquivo só porque seguem uma ordem sobre o mesmo banco semeado.

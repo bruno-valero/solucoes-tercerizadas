@@ -20,8 +20,9 @@ export function useSincronizacao() {
   return consulta;
 }
 
-export function useStatus() {
-  return useQuery({ queryKey: ["status"], queryFn: buscarStatus, refetchInterval: INTERVALO_MS });
+/** Os totais do filtro acompanham "mostrar ausentes", como a lista. */
+export function useStatus(incluirAusentes: boolean) {
+  return useQuery({ queryKey: ["status", incluirAusentes], queryFn: () => buscarStatus(incluirAusentes), refetchInterval: INTERVALO_MS });
 }
 
 /** Relógio do servidor, em ms, atualizado a cada segundo (para os "há X s" andarem sozinhos). */

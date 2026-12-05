@@ -125,6 +125,16 @@ export const EntregaDetalheApi = EntregaItem.extend({
   /** Histórico completo, ordenado por `seq`. Vazio enquanto o detalhe não foi buscado. */
   ocorrencias: z.array(OcorrenciaHistorico),
   alertas: z.array(AlertaApi),
+  /** Pedido de detalhe desta entrega na fila do coletor, se houver. */
+  fila: z
+    .object({
+      prioridade: z.int(),
+      estado: z.enum(["pendente", "esgotada"]),
+      tentativas: z.int().nonnegative(),
+      /** Com `tentativas > 0` e no futuro: o portal falhou para esta entrega e o coletor espera até lá. */
+      proxima_tentativa_em: DataHora,
+    })
+    .nullable(),
 });
 export type EntregaDetalheApi = z.output<typeof EntregaDetalheApi>;
 
@@ -135,6 +145,9 @@ export const PedidoAtualizacaoApi = z.object({
   estado: z.enum(["pendente", "esgotada"]),
   versao: z.int(),
   solicitado_em: DataHora,
+  tentativas: z.int().nonnegative(),
+  /** O backoff de uma falha anterior é mantido: o pedido não fura a espera do portal. */
+  proxima_tentativa_em: DataHora,
 });
 export type PedidoAtualizacaoApi = z.output<typeof PedidoAtualizacaoApi>;
 
@@ -142,12 +155,15 @@ export type PedidoAtualizacaoApi = z.output<typeof PedidoAtualizacaoApi>;
 // Status
 // ---------------------------------------------------------------------------
 
-/** Resposta de `GET /api/status`: os status que existem no banco (entregas não ausentes). */
+/** Parâmetros de `GET /api/status`: os mesmos critérios de ausentes da lista, para os totais baterem. */
+export const ParametrosStatusApi = z.object({ incluir_ausentes: BooleanoDaUrl.default(false) });
+
+/** Resposta de `GET /api/status`: os status que existem no banco (sem as ausentes, salvo `incluir_ausentes`). */
 export const StatusApi = z.object({
   itens: z.array(z.object({ status: z.string(), total: z.int().nonnegative() })),
-  /** Entregas visíveis (não ausentes), com ou sem status. É o total da lista sem filtro. */
+  /** Entregas contadas (com ou sem status), com o mesmo critério de ausentes dos `itens`. É o total da lista sem filtro. */
   total: z.int().nonnegative(),
-  /** Entregas marcadas como ausentes no portal (escondidas por padrão). */
+  /** Entregas marcadas como ausentes no portal, contadas à parte. */
   ausentes: z.int().nonnegative(),
 });
 export type StatusApi = z.output<typeof StatusApi>;
@@ -219,6 +235,10 @@ export const SincronizacaoApi = z.object({
     por_prioridade: z.array(
       z.object({ prioridade: z.int(), pendentes: z.int().nonnegative(), esgotadas: z.int().nonnegative() }),
     ),
+    /** Até 10 entregas esgotadas, com o último erro já com segredos redigidos. */
+    esgotadas_itens: z.array(
+      z.object({ codigo_rastreio: z.string(), tentativas: z.int().nonnegative(), ultimo_erro: z.string().nullable() }),
+    ),
   }),
   /** Entregas com histórico por buscar (não ausentes). */
   historicos_pendentes: z.int().nonnegative(),
@@ -232,6 +252,8 @@ export const SincronizacaoApi = z.object({
         painel: z.int().nonnegative().nullable(),
       }),
     ),
+    /** Entregas locais sem status (formato inesperado): a soma das linhas + isto = `total_local`. */
+    sem_status: z.int().nonnegative(),
     total_local: z.int().nonnegative(),
     total_painel: z.int().nonnegative().nullable(),
     divergente_ciclos: z.int().nonnegative(),
@@ -240,12 +262,16 @@ export const SincronizacaoApi = z.object({
     total: z.int().nonnegative(),
     ausentes: z.int().nonnegative(),
     formato_inesperado: z.int().nonnegative(),
+    /** Até 20 de cada, para a página listar quais são. */
+    ausentes_itens: z.array(z.object({ codigo_rastreio: z.string(), ausente_desde: DataHora.nullable() })),
+    formato_inesperado_itens: z.array(z.object({ codigo_rastreio: z.string(), campos_invalidos: z.array(z.string()) })),
   }),
   alertas: z.object({
     abertos: z.int().nonnegative(),
     /** Os 20 mais recentes. */
     itens: z.array(AlertaApi),
   }),
-  contadores: z.record(z.string(), z.unknown()),
+  /** Só números (lista permitida): valores aninhados saem achatados como `grupo.chave`. */
+  contadores: z.record(z.string(), z.number()),
 });
 export type SincronizacaoApi = z.output<typeof SincronizacaoApi>;
