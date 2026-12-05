@@ -14,6 +14,7 @@
  * Uso:
  *   DATABASE_URL=... node apps/api/scripts/semear.ts [--total 1940] [--semente 1]
  *                                                   [--mutar] [--sem-semear] [--intervalo 4] [--forcar]
+ *                                                   [--aviso-portal mudanca|descontinuacao]
  *
  * Apaga entregas, ocorrências, fila e alertas antes de semear. Por segurança, recusa um banco cujo
  * `estado_coletor` aponta para um portal de verdade (use `--forcar` para ignorar).
@@ -102,6 +103,8 @@ export interface OpcoesSemente {
   total?: number;
   semente?: number;
   forcar?: boolean;
+  /** Cria um alerta aberto do portal, para ver a faixa de aviso na interface. */
+  avisoPortal?: "mudanca" | "descontinuacao";
 }
 
 /** Semeia o banco. Devolve quantas entregas gravou e os códigos dos casos de borda. */
@@ -259,6 +262,14 @@ export async function semear(sql: Conexao, opcoes: OpcoesSemente = {}) {
       (${"formato_inesperado:" + cFormato}, 'formato_inesperado', ${cFormato}, ${json(sql, { campos: ["valor_frete"] })}, 1, now() - interval '1 hour', now() - interval '1 hour', null),
       (${"regressao:" + cRegressao}, 'regressao_atualizado_em', ${cRegressao}, ${json(sql, { anterior: "2026-12-04T10:00:00-03:00", recebido: "2026-12-04T09:00:00-03:00" })}, 2, now() - interval '5 hours', now() - interval '40 minutes', null),
       ('historico_encolhido:antigo', 'historico_encolhido', ${cRegressao}, '{}', 1, now() - interval '1 day', now() - interval '1 day', now() - interval '20 hours')`;
+
+    if (opcoes.avisoPortal === "mudanca") {
+      await tx`insert into alertas (chave, tipo, detalhes) values ('mudanca_no_portal:lista', 'mudanca_no_portal',
+        ${json(sql, { rota: "lista", status: 200, codigo: "campo_removido", evidencia: "a lista deixou de trazer ultima_ocorrencia em todos os itens", desde: new Date(agora.getTime() - 25 * 60_000).toISOString() })})`;
+    } else if (opcoes.avisoPortal === "descontinuacao") {
+      await tx`insert into alertas (chave, tipo, detalhes) values ('portal_descontinuacao:lista', 'portal_descontinuacao',
+        ${json(sql, { rota: "lista", sunset: "Wed, 31 Dec 2026 23:59:59 GMT" })})`;
+    }
 
     // Saúde das rotas e estado do coletor.
     await tx`update saude_rotas set estado = 'ok', ultimo_sucesso_em = now() - interval '5 seconds', latencia_ms = 180, falhas_consecutivas = 0, desde = now() - interval '2 hours'`;
@@ -442,13 +453,19 @@ if (import.meta.main) {
       "sem-semear": { type: "boolean", default: false },
       intervalo: { type: "string", default: "4" },
       forcar: { type: "boolean", default: false },
+      "aviso-portal": { type: "string" },
     },
   });
   if (process.env.NODE_ENV === "production") throw new Error("semear.ts é só para desenvolvimento");
   const sql = criarConexao();
   try {
     if (!values["sem-semear"]) {
-      const r = await semear(sql, { total: Number(values.total), semente: Number(values.semente), forcar: values.forcar });
+      const r = await semear(sql, {
+        total: Number(values.total),
+        semente: Number(values.semente),
+        forcar: values.forcar,
+        avisoPortal: values["aviso-portal"] as "mudanca" | "descontinuacao" | undefined,
+      });
       log(`semeadas ${r.entregas} entregas e ${r.ocorrencias} ocorrências`);
       log(`casos de borda: ${JSON.stringify(r.casos)}`);
     }

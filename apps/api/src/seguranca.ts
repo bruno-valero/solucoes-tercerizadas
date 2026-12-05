@@ -28,6 +28,9 @@ export function redigir(texto: string): string {
   return PADROES.reduce((t, p) => t.replace(p, REDIGIDO), texto);
 }
 
+/** Limita o tamanho de um texto livre que vai para a faixa de aviso (já redigido). */
+export const textoCurto = (texto: string, max = 300): string => (texto.length > max ? `${texto.slice(0, max)}…` : texto);
+
 export const redigirOuNulo = (texto: string | null | undefined): string | null => (typeof texto === "string" ? redigir(texto) : null);
 
 /** Aplica `redigir` a todas as strings de um valor JSON (chaves e valores), em qualquer profundidade. */

@@ -13,6 +13,8 @@ export const formatarDataHora = (iso: string | null | undefined): string => (iso
 export const formatarDataHoraSegundos = (iso: string | null | undefined): string => (iso ? dataHoraSegundos.format(new Date(iso)) : "—");
 const hora = new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 export const formatarHoraSegundos = (iso: string): string => hora.format(new Date(iso));
+export const formatarHoraMinuto = (iso: string): string =>
+  new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 export const formatarReais = (v: number | null | undefined): string => (v === null || v === undefined ? "—" : reais.format(v));
 export const formatarPeso = (v: number | null | undefined): string => (v === null || v === undefined ? "—" : `${numero.format(v)} kg`);
 export const formatarInteiro = (v: number | null | undefined): string => (v === null || v === undefined ? "—" : inteiro.format(v));

@@ -614,3 +614,10 @@ dd {
 .tabela:not(.tabela-simples) td:nth-child(7) {
   white-space: nowrap;
 }
+
+/* Faixa de aviso do portal, abaixo do topo, em todas as telas. */
+.faixa-portal {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}

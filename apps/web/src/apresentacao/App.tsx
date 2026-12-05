@@ -1,10 +1,11 @@
-import { ErroDaApi } from "./api.ts";
-import { Detalhe } from "./Detalhe.tsx";
-import { Lista } from "./Lista.tsx";
-import { Sincronizacao } from "./Sincronizacao.tsx";
-import { useAgora, useSincronizacao } from "./consultas.ts";
-import { haQuanto } from "./formato.ts";
-import { navegar, paginaDe, useHref } from "./navegacao.ts";
+import { ErroDaApi } from "../api.ts";
+import { Detalhe } from "../Detalhe.tsx";
+import { Lista } from "../Lista.tsx";
+import { Sincronizacao } from "../Sincronizacao.tsx";
+import { useAgora, useSincronizacao } from "../consultas.ts";
+import { haQuanto } from "../formato.ts";
+import { navegar, paginaDe, useHref } from "../navegacao.ts";
+import { FaixaDoPortal } from "./FaixaDoPortal.tsx";
 
 const MODO_CLASSE: Record<string, string> = { operando: "ok", carga: "info", iniciando: "neutro", espera: "alerta", parado: "erro" };
 
@@ -50,6 +51,7 @@ export function App() {
           <EstadoDoColetor />
         </div>
       </header>
+      <FaixaDoPortal />
       <main className="conteudo">
         {pagina.tipo === "lista" && <Lista />}
         {pagina.tipo === "detalhe" && <Detalhe key={pagina.codigo} codigo={pagina.codigo} />}

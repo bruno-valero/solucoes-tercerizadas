@@ -39,6 +39,12 @@ O estado da navegação vive na URL (sem roteador): voltar do detalhe devolve a 
 | Sem biblioteca de componentes, de CSS ou de roteamento; CSS próprio com tema claro e escuro | Menos dependências; visual próprio, sem copiar o do portal |
 | `@rotacerta/contratos` entra pelos subcaminhos `/api` e `/constantes` | O índice do pacote importa `node:crypto` (hash), que não vai para o navegador |
 
+## Camadas (alvo de [`interface.md`](../../docs/plano/interface.md))
+
+Só o que foi tocado a partir da faixa de aviso do portal segue o alvo; o resto continua na pasta única e ainda não foi movido: `dominio/avisosPortal.ts` (regra de exibição, sem React), `aplicacao/useFaixasDoPortal.ts` (caso de uso), `apresentacao/FaixaDoPortal.tsx` e `apresentacao/App.tsx`.
+
+A faixa de aviso (`mudanca_no_portal` em vermelho, `portal_descontinuacao` em amarelo) aparece abaixo do topo em todas as telas e some quando o alerta é resolvido.
+
 ## Não verificado
 
 Celular e telas estreitas, e o tema claro, **não foram verificados** (só o tema escuro, no Chrome headless). O layout usa grades flexíveis, mas não há garantia de que seja responsivo.

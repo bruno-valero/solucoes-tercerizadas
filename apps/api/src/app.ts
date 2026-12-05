@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
 import type { Conexao } from "@rotacerta/banco";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import { contaComoAtividade, registrarAtividade } from "./atividade.ts";
 import { ErroHttp } from "./erros.ts";
 import { rotasEntregas } from "./rotas/entregas.ts";
 import { rotasSincronizacao } from "./rotas/sincronizacao.ts";
@@ -48,6 +49,12 @@ export async function criarApp(sql: Conexao, opcoes: OpcoesApp = {}): Promise<Fa
       erro: status === 500 ? "erro_interno" : "requisicao_invalida",
       mensagem: status === 500 ? "Erro interno do servidor." : erro.message,
     });
+  });
+
+  // Sinal de atividade para o coletor (ver atividade.ts): sem await, a resposta não espera.
+  app.addHook("onRequest", (req, _resposta, feito) => {
+    if (contaComoAtividade(req.url)) registrarAtividade(sql, (mensagem, erro) => app.log.error({ erro }, mensagem));
+    feito();
   });
 
   app.get("/api/saude", async (_req, resposta) => {

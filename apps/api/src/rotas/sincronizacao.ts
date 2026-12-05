@@ -7,11 +7,11 @@
  * (erros, motivo, detalhes de alerta) passa por `seguranca.ts`; contadores só saem se numéricos.
  */
 import type { Conexao } from "@rotacerta/banco";
-import { ROTAS_PORTAL, SincronizacaoApi, type AlertaApi } from "@rotacerta/contratos";
+import { ROTAS_PORTAL, SincronizacaoApi, TIPOS_AVISO_PORTAL, type AlertaApi, type AvisoPortalApi } from "@rotacerta/contratos";
 import type { FastifyPluginAsync } from "fastify";
 import { validar } from "../erros.ts";
 import { iso, isoOuNulo } from "../conversoes.ts";
-import { contadoresNumericos, detalhesSeguros, redigirOuNulo } from "../seguranca.ts";
+import { contadoresNumericos, detalhesSeguros, redigirOuNulo, textoCurto } from "../seguranca.ts";
 
 type LinhaEstado = {
   portal_url: string | null;
@@ -58,10 +58,28 @@ function painelSeguro(valor: unknown): Record<string, number> | null {
   return saida;
 }
 
+/** Alerta de portal -> forma da API. Tolera `detalhes` de qualquer forma; textos redigidos e curtos. */
+function avisoDoPortal(a: { id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }): AvisoPortalApi {
+  const d = detalhesSeguros(a.detalhes);
+  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? textoCurto(v) : null);
+  const desde = typeof d.desde === "string" && !Number.isNaN(Date.parse(d.desde)) ? new Date(d.desde) : a.primeiro_em;
+  return {
+    id: a.id,
+    tipo: a.tipo,
+    rota: texto(d.rota),
+    status: typeof d.status === "number" && Number.isInteger(d.status) ? d.status : null,
+    codigo: texto(d.codigo),
+    // Descontinuação costuma trazer o texto em `sunset`/`deprecation` em vez de `evidencia`.
+    evidencia: texto(d.evidencia) ?? texto(d.sunset) ?? texto(d.deprecation),
+    desde: desde.toISOString(),
+    ultimo_em: iso(a.ultimo_em),
+  };
+}
+
 export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
   return async (app) => {
     app.get("/api/sincronizacao", async () => {
-      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato] = await Promise.all([
+      const [[estado], rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos] = await Promise.all([
         sql<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
             fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, varredura_id, varredura_offset,
             varredura_iniciada_em, varredura_teve_erro, ultima_reconciliacao_em, conta_estado, painel_por_status,
@@ -113,6 +131,10 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
         sql<{ codigo_rastreio: string; campos_invalidos: string[] }[]>`
           select codigo_rastreio, campos_invalidos from entregas where formato_inesperado
           order by atualizado_em desc nulls last, codigo_rastreio limit 20`,
+        sql<{ id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }[]>`
+          select id, tipo, detalhes, primeiro_em, ultimo_em from alertas
+          where resolvido_em is null and tipo = any(${sql.array([...TIPOS_AVISO_PORTAL])})
+          order by (tipo = 'mudanca_no_portal') desc, ultimo_em desc limit 5`,
       ]);
 
       // Fila por prioridade.
@@ -213,6 +235,7 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           ausentes_itens: ausentes.map((a) => ({ codigo_rastreio: a.codigo_rastreio, ausente_desde: isoOuNulo(a.ausente_desde) })),
           formato_inesperado_itens: formato,
         },
+        avisos_portal: avisos.map(avisoDoPortal),
         alertas: {
           abertos: alertasAbertos?.total ?? 0,
           itens: alertas.map(

@@ -479,6 +479,87 @@ describe("API (banco de teste)", { skip: PULAR }, () => {
     });
   });
 
+  describe("sinal de atividade da interface", () => {
+    const ativaEm = async () => (await sql<{ ativa_em: Date | null }[]>`select ativa_em from atividade_interface where id = 1`)[0]!.ativa_em;
+    const esperar = async (condicao: () => Promise<boolean>) => {
+      for (let i = 0; i < 40; i++) {
+        if (await condicao()) return true;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return false;
+    };
+
+    it("cada rota de leitura marca ativa_em; /api/saude não marca", async () => {
+      for (const url of ["/api/entregas?por_pagina=1", "/api/entregas/" + casos.ausentes[0], "/api/status", "/api/sincronizacao"]) {
+        await sql`update atividade_interface set ativa_em = null where id = 1`;
+        await app.inject({ method: "GET", url });
+        assert.ok(await esperar(async () => (await ativaEm()) !== null), `${url} não marcou a atividade`);
+      }
+      await sql`update atividade_interface set ativa_em = null where id = 1`;
+      await app.inject({ method: "GET", url: "/api/saude" });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(await ativaEm(), null, "/api/saude não conta");
+    });
+
+    it("no máximo uma escrita a cada 5 s: requisição recente não regrava; antiga regrava", async () => {
+      await sql`update atividade_interface set ativa_em = null where id = 1`;
+      await app.inject({ method: "GET", url: "/api/status" });
+      assert.ok(await esperar(async () => (await ativaEm()) !== null));
+      const primeira = await ativaEm();
+      await app.inject({ method: "GET", url: "/api/status" });
+      await app.inject({ method: "GET", url: "/api/entregas?por_pagina=1" });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal((await ativaEm())!.getTime(), primeira!.getTime(), "dentro de 5 s não grava de novo");
+      await sql`update atividade_interface set ativa_em = now() - interval '10 seconds' where id = 1`;
+      await app.inject({ method: "GET", url: "/api/status" });
+      assert.ok(await esperar(async () => Date.now() - (await ativaEm())!.getTime() < 3000), "depois de 5 s grava de novo");
+    });
+
+    it("a resposta não falha se o sinal falha", async () => {
+      await sql`alter table atividade_interface rename to atividade_interface_x`;
+      try {
+        const r = await app.inject({ method: "GET", url: "/api/status" });
+        assert.equal(r.statusCode, 200);
+        await new Promise((r2) => setTimeout(r2, 100));
+      } finally {
+        await sql`alter table atividade_interface_x rename to atividade_interface`;
+      }
+    });
+  });
+
+  describe("faixa de aviso do portal (avisos_portal)", () => {
+    const desde = "2026-12-05T09:12:00-03:00";
+    it("expõe mudanca_no_portal e portal_descontinuacao abertos, redigidos, e some quando resolvidos", async () => {
+      assert.deepEqual((await get("/api/sincronizacao")).corpo.avisos_portal, [], "sem alertas do portal, sem faixa");
+      await sql`insert into alertas (chave, tipo, detalhes) values
+        ('mudanca:lista', 'mudanca_no_portal', ${sql.json({ rota: "lista", status: 404, codigo: "rota_removida", evidencia: "GET /api/_/v2/entregas devolveu 404 com Bearer abc.def-1 e Set-Cookie: rc_rt=zzz", desde })}),
+        ('descontinuacao:lista', 'portal_descontinuacao', ${sql.json({ rota: "detalhe", sunset: "Sun, 31 Dec 2026 23:59:59 GMT" })}),
+        ('mudanca:estranha', 'mudanca_no_portal', ${sql.json([1, 2])}),
+        ('outro:alerta', 'contagem_divergente', '{}')`;
+      const r = await app.inject({ method: "GET", url: "/api/sincronizacao" });
+      assert.equal(r.statusCode, 200);
+      assert.ok(!/Bearer abc|rc_rt=zzz/.test(r.body), "segredo vazou na faixa");
+      const avisos = r.json().avisos_portal as Corpo[];
+      assert.equal(avisos.length, 3, "o alerta de outro tipo não entra");
+      assert.deepEqual(avisos.map((a) => a.tipo).sort(), ["mudanca_no_portal", "mudanca_no_portal", "portal_descontinuacao"]);
+      assert.equal(avisos[2]!.tipo, "portal_descontinuacao", "mudança vem antes de descontinuação");
+      const lista = avisos.find((a) => a.rota === "lista")!;
+      assert.equal(lista.status, 404);
+      assert.equal(lista.codigo, "rota_removida");
+      assert.ok(lista.evidencia.includes("<REDIGIDO>"));
+      assert.equal(lista.desde, new Date(desde).toISOString());
+      const estranho = avisos.find((a) => a.rota === null && a.tipo === "mudanca_no_portal")!;
+      assert.equal(estranho.evidencia, null);
+      assert.ok(estranho.desde, "sem `desde` nos detalhes, usa o primeiro_em do alerta");
+      const desc = avisos.find((a) => a.tipo === "portal_descontinuacao")!;
+      assert.equal(desc.evidencia, "Sun, 31 Dec 2026 23:59:59 GMT");
+      // Resolvido: a faixa some.
+      await sql`update alertas set resolvido_em = now() where tipo in ('mudanca_no_portal', 'portal_descontinuacao')`;
+      assert.deepEqual((await get("/api/sincronizacao")).corpo.avisos_portal, []);
+      await sql`delete from alertas where chave in ('mudanca:lista', 'descontinuacao:lista', 'mudanca:estranha', 'outro:alerta')`;
+    });
+  });
+
   describe("banco indisponível", () => {
     it("responde 503 em JSON, não 500", async () => {
       const ruim = criarConexao("postgres://rotacerta:rotacerta@127.0.0.1:1/rotacerta", { connect_timeout: 2 });

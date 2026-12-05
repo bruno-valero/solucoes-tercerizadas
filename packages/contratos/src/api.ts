@@ -187,6 +187,29 @@ export const RotaSaudeApi = z.object({
 });
 export type RotaSaudeApi = z.output<typeof RotaSaudeApi>;
 
+/** Tipos de alerta que a interface mostra numa faixa no topo de todas as telas. */
+export const TIPOS_AVISO_PORTAL = ["mudanca_no_portal", "portal_descontinuacao"] as const;
+
+/**
+ * Alerta aberto do coletor sobre o PORTAL (não sobre uma entrega): `mudanca_no_portal` (algo
+ * técnico mudou e os dados podem estar velhos) ou `portal_descontinuacao` (o portal anunciou o
+ * fim de um recurso). Textos já redigidos (sem segredos) e curtos; some quando o alerta é resolvido.
+ */
+export const AvisoPortalApi = z.object({
+  id: z.int(),
+  /** `mudanca_no_portal` ou `portal_descontinuacao` (aberto: a interface trata o desconhecido como aviso). */
+  tipo: z.string(),
+  rota: z.string().nullable(),
+  /** Status HTTP que revelou a mudança, quando há. */
+  status: z.int().nullable(),
+  codigo: z.string().nullable(),
+  evidencia: z.string().nullable(),
+  /** Desde quando os dados podem estar velhos (do alerta; se faltar, o `primeiro_em` dele). */
+  desde: DataHora,
+  ultimo_em: DataHora,
+});
+export type AvisoPortalApi = z.output<typeof AvisoPortalApi>;
+
 export const SincronizacaoApi = z.object({
   /** Relógio do servidor da API, para a interface calcular "há X s" sem depender do relógio do navegador. */
   agora: DataHora,
@@ -266,6 +289,8 @@ export const SincronizacaoApi = z.object({
     ausentes_itens: z.array(z.object({ codigo_rastreio: z.string(), ausente_desde: DataHora.nullable() })),
     formato_inesperado_itens: z.array(z.object({ codigo_rastreio: z.string(), campos_invalidos: z.array(z.string()) })),
   }),
+  /** Faixa de aviso do portal para todas as telas (alertas abertos dos `TIPOS_AVISO_PORTAL`, no máximo 5). */
+  avisos_portal: z.array(AvisoPortalApi),
   alertas: z.object({
     abertos: z.int().nonnegative(),
     /** Os 20 mais recentes. */

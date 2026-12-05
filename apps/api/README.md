@@ -18,7 +18,7 @@ DATABASE_URL=postgres://... PORTA_API=3002 node apps/api/src/principal.ts   # ou
 | `GET /api/entregas/:codigo` | Todos os campos, avisos (`historico_pendente`, `formato_inesperado` + `campos_invalidos`, `ausente_no_portal`), histórico completo por `seq`, alertas abertos da entrega e o `fila` dela (prioridade, estado, tentativas, `proxima_tentativa_em`). 404 se não existe |
 | `POST /api/entregas/:codigo/atualizar` | **A única escrita.** Pede o detalhe com prioridade 0 na `fila_detalhes`. Veja "Pedido de atualização" abaixo. 404 se o código não existe; 403 com `Sec-Fetch-Site: cross-site`; 415 sem `Content-Type: application/json` |
 | `GET /api/status` | Status distintos que existem no banco, com contagem (o filtro da interface vem daqui). `incluir_ausentes=true` conta também as ausentes, como a lista |
-| `GET /api/sincronizacao` | Modo e motivo do coletor, carga inicial, incremental, reconciliação, saúde por rota, fila por prioridade, contagem local × painel, alertas, contadores |
+| `GET /api/sincronizacao` | Modo e motivo do coletor, carga inicial, incremental, reconciliação, saúde por rota, fila por prioridade, contagem local × painel, alertas, contadores e `avisos_portal` (alertas abertos `mudanca_no_portal` e `portal_descontinuacao`, até 5, para a faixa no topo de todas as telas; textos redigidos e com no máximo 300 caracteres; somem quando o alerta é resolvido) |
 | `GET /api/saude` | `{ ok, banco }` |
 
 Erros de conexão com o banco respondem **503** `banco_indisponivel` (e `/api/saude` também), para a interface distinguir "banco fora" de "erro do servidor" e de "API fora do ar".
@@ -36,6 +36,10 @@ Parâmetros de `GET /api/entregas`: `status`, `busca`, `pagina` (>= 1), `por_pag
 | `sessao_portal` nunca é consultada; de `conta_estado` saem só 4 campos | Segredos nunca chegam ao navegador, mesmo se o coletor gravar algo a mais |
 | Segunda barreira em `seguranca.ts`: `ultimo_erro` (rotas e fila), `motivo_modo`, `portal_url` e `alertas.detalhes` passam por redação (JWT `eyJ...`, `Bearer`, `rc_rt=`, `Cookie`/`Set-Cookie`, `/envio/<link>` viram `<REDIGIDO>`); `detalhes` que não é objeto vira `{}`; `contadores` só sai com valores numéricos (aninhados achatados como `grupo.chave`) | O coletor não deveria gravar segredo em texto livre, mas a API não confia nisso; e um valor de forma inesperada não pode derrubar a validação da resposta |
 | Textos e números do banco saem anuláveis; `numeric` vira número | Uma entrega com formato inesperado aparece na lista em vez de derrubar a resposta |
+
+## Sinal de atividade
+
+Toda requisição a `/api/entregas*`, `/api/status` e `/api/sincronizacao` dispara, sem esperar a resposta, `UPDATE atividade_interface SET ativa_em = now() WHERE id = 1 AND (ativa_em IS NULL OR ativa_em < now() - interval '5 seconds')`: no máximo uma escrita a cada 5 s, e uma falha só vai para o log. `/api/saude` não conta. O coletor lê esse instante para acelerar o incremental enquanto alguém olha a tela. Código em `src/atividade.ts`.
 
 ## Pedido de atualização
 
@@ -55,6 +59,8 @@ Parâmetros de `GET /api/entregas`: `status`, `busca`, `pagina` (>= 1), `por_pag
 DATABASE_URL=... node apps/api/scripts/semear.ts                 # semeia
 DATABASE_URL=... node apps/api/scripts/semear.ts --mutar         # semeia e muda entregas a cada 4 s
 ```
+
+`--aviso-portal mudanca|descontinuacao` cria um alerta aberto do portal, para ver a faixa de aviso na interface.
 
 `--mutar` também simula o coletor atendendo a fila de prioridade 0 e 1 (completa o histórico), para ver "buscando histórico…" sumir. Opções: `--total`, `--semente`, `--intervalo` (s), `--sem-semear`, `--forcar`.
 
