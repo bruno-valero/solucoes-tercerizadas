@@ -14,7 +14,10 @@
  * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista ≠ última guardada;
  * - `atualizado_em` que regride na lista NÃO é aplicado: pede-se o detalhe (prioridade 1). Se o detalhe
  *   confirmar, o portal vence (o detalhe é aplicado como estado) e o log e um alerta registram;
- * - histórico substituído por inteiro, na mesma transação da entrega.
+ * - histórico substituído por inteiro, na mesma transação da entrega;
+ * - ausência (etapa 9): só a reconciliação marca `ausente_no_portal`; QUALQUER leitura que devolva a
+ *   entrega (lista, inclusive no caminho de regressão, ou detalhe 200) limpa a marca e resolve o
+ *   alerta `ausente:<código>`.
  */
 import type { Conexao } from "@rotacerta/banco";
 import { EntregaResumo, Ocorrencia, hashEntregaLista } from "@rotacerta/contratos";
@@ -215,6 +218,15 @@ export interface ResultadoLista {
   atualizadoMs: number | null;
   /** Campos fora do formato neste item (para o detector de mudança técnica). */
   camposInvalidos: string[];
+  /** Estava marcada como ausente no portal e voltou a aparecer (a marca foi limpa). */
+  reapareceu: boolean;
+}
+
+/** Limpa a marca de ausência e resolve o alerta (a entrega voltou a aparecer no portal). */
+async function limparAusencia(tx: Sql, codigo: string): Promise<void> {
+  await tx`update entregas set ausente_no_portal = false, ausente_desde = null, sincronizado_em = now()
+    where codigo_rastreio = ${codigo} and ausente_no_portal`;
+  await tx`update alertas set resolvido_em = now() where chave = ${`ausente:${codigo}`} and resolvido_em is null`;
 }
 
 const FINAIS = new Set(["entregue", "devolvida", "cancelada"]);
@@ -230,9 +242,10 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
   const antes = pegarTipadas(existente);
 
   if (existente && v.atualizadoMs !== null && existente.atualizado_em && v.atualizadoMs < existente.atualizado_em.getTime()) {
-    // Regressão: não aplica; só registra o avistamento. O detalhe confirma (ver gravarDetalhe).
+    // Regressão: não aplica; só registra o avistamento (e o reaparecimento). O detalhe confirma (ver gravarDetalhe).
     await tx`update entregas set visto_em = now(), visto_varredura = coalesce(${varreduraId}, visto_varredura)
       where codigo_rastreio = ${v.codigo}`;
+    if (existente.ausente_no_portal) await limparAusencia(tx, v.codigo);
     return {
       codigo: v.codigo,
       nova: false,
@@ -247,6 +260,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
       criadoMs: existente.criado_em?.getTime() ?? null,
       atualizadoMs: v.atualizadoMs,
       camposInvalidos: v.invalidos,
+      reapareceu: existente.ausente_no_portal,
     };
   }
 
@@ -282,6 +296,9 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${v.codigo}`;
   }
+  if (existente?.ausente_no_portal) {
+    await tx`update alertas set resolvido_em = now() where chave = ${`ausente:${v.codigo}`} and resolvido_em is null`;
+  }
   if (formato && !existente?.formato_inesperado) {
     await registrarAlerta(tx, `formato:${v.codigo}`, "formato_inesperado", { campos: v.invalidos }, v.codigo);
   } else if (!formato && existente?.formato_inesperado) {
@@ -301,6 +318,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
     criadoMs: t.criado_em?.getTime() ?? null,
     atualizadoMs: v.atualizadoMs,
     camposInvalidos: v.invalidos,
+    reapareceu: existente?.ausente_no_portal ?? false,
   };
 }
 
@@ -316,6 +334,8 @@ export interface ResultadoDetalhe {
   pendente: boolean;
   /** Chaves de alertas de fidelidade abertos nesta gravação. */
   alertas: string[];
+  /** Estava marcada como ausente no portal; o detalhe 200 limpou a marca. */
+  reapareceu: boolean;
 }
 
 /**
@@ -327,7 +347,16 @@ export interface ResultadoDetalhe {
 export async function gravarDetalhe(
   sql: Conexao,
   bruto: unknown,
-  { codigoEsperado, regressaoEm }: { codigoEsperado?: string; regressaoEm?: Date | null } = {},
+  {
+    codigoEsperado,
+    regressaoEm,
+    varreduraId = null,
+  }: {
+    codigoEsperado?: string;
+    regressaoEm?: Date | null;
+    /** Grava `visto_varredura` (detalhe 200 de uma candidata a ausente, depois da leitura da varredura). */
+    varreduraId?: number | null;
+  } = {},
 ): Promise<ResultadoDetalhe> {
   const obj = typeof bruto === "object" && bruto !== null ? (bruto as Record<string, unknown>) : {};
   const { ocorrencias, ...semHistorico } = obj;
@@ -349,6 +378,14 @@ export async function gravarDetalhe(
     const alertas: string[] = [];
     let provisoria = false;
     let regressaoConfirmada = false;
+    const reapareceu = existente?.ausente_no_portal ?? false;
+
+    if (existente) {
+      // O portal devolveu a entrega: avistamento, e reaparecimento se estava ausente.
+      await tx`update entregas set visto_em = now(), visto_varredura = coalesce(${varreduraId}, visto_varredura)
+        where codigo_rastreio = ${codigo}`;
+      if (reapareceu) await limparAusencia(tx, codigo);
+    }
 
     if (!existente) {
       // Vista primeiro pelo detalhe: bruto provisório, substituído quando a lista a devolver.
@@ -356,7 +393,7 @@ export async function gravarDetalhe(
       provisoria = true;
     } else if (existente.atualizado_em && atualizadoMs < existente.atualizado_em.getTime()) {
       if (regressaoEm?.getTime() !== atualizadoMs) {
-        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas };
+        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu };
       }
       // A lista e o detalhe concordam sobre o timestamp regressivo.
       await tx`update entregas set atualizado_em = ${new Date(atualizadoMs)} where codigo_rastreio = ${codigo}`;
@@ -402,12 +439,27 @@ export async function gravarDetalhe(
       await registrarAlerta(tx, chave, tipo, detalhes, codigo);
       alertas.push(chave);
     };
-    // Corrigir a ordem armazenada por uma versão anterior não é uma reescrita feita pelo portal.
+    // I8 (o novo começa com o antigo), comparando os dois em ordem cronológica: corrigir a ordem
+    // armazenada por uma versão anterior, ou receber o histórico invertido, não é reescrita do portal.
+    let reescrito = false;
     if (mudouHistorico && anteriores.length > 0) {
       const antesCronologico = cronologicoSeInvertido(anteriores, existente?.criado_em?.getTime() ?? v.criadoMs).map(chaveOcorrencia);
       if (antesCronologico.some((chave, i) => chave !== chavesDepois[i])) {
-        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", { antes: anteriores.length, depois: historico.length }); // I8
+        reescrito = true;
+        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", {
+          antes: anteriores.length,
+          depois: historico.length,
+          criterio: "ordem_cronologica",
+        }); // I8
       }
+    }
+    // Falso positivo legado: antes da inversão (jornada 27), um histórico que o portal passou a mandar
+    // em ordem decrescente era comparado como veio e abria historico_reescrito. Esses alertas não têm
+    // `criterio`. Se o portal ainda manda esta entrega invertida e a releitura não acha reescrita,
+    // o alerta era efeito da ordem: resolve. Alertas abertos com o critério atual ficam abertos.
+    if (historico !== ocorrencias && !reescrito) {
+      await tx`update alertas set resolvido_em = now()
+        where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null and not (detalhes ? 'criterio')`;
     }
     const resolvidos: string[] = [];
     const primeira = historico[0];
@@ -440,6 +492,6 @@ export async function gravarDetalhe(
         historico_pendente = ${pendente},
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${codigo}`;
-    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas };
+    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu };
   });
 }

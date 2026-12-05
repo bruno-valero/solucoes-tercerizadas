@@ -196,4 +196,82 @@ describe("repositório", { skip: PULAR }, () => {
     assert.equal(repetido.mudouHistorico, false);
     assert.equal(repetido.pendente, false);
   });
+
+  it("historico_reescrito legado (aberto antes da inversão): resolvido quando a releitura confirma que era só a ordem", async () => {
+    const codigo = "RCLEG";
+    const resumo = item(codigo, { status: "em_transferencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
+    await gravarDaLista(b.sql, resumo, null);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC1, OC2, OC3] });
+    // Estado deixado pela versão anterior: o portal passou a mandar o histórico invertido, e a
+    // comparação "como veio" abriu historico_reescrito (sem o campo `criterio`).
+    await b.sql`insert into alertas (chave, tipo, codigo_rastreio, detalhes)
+      values (${`historico_reescrito:${codigo}`}, 'historico_reescrito', ${codigo}, ${b.sql.json({ antes: 3, depois: 3 })})`;
+    // Releitura com o histórico ainda invertido no portal: nada mudou na cópia; o alerta é resolvido.
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC3, OC2, OC1] });
+    assert.equal(r.mudouHistorico, false);
+    assert.deepEqual(r.alertas, []);
+    const abertos = await b.sql`select 1 from alertas where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null`;
+    assert.equal(abertos.length, 0, "falso positivo legado resolvido");
+    // Também quando a cópia ficou invertida pela versão anterior (seq 0 = a mais recente).
+    await b.sql`delete from ocorrencias where codigo_rastreio = ${codigo}`;
+    await b.sql`insert into ocorrencias ${b.sql([OC3, OC2, OC1].map((o, seq) => ({ codigo_rastreio: codigo, seq, tipo: o.tipo, descricao: o.descricao, local: o.local, ocorrido_em: new Date(o.ocorrido_em), bruto: b.sql.json(o) })))}`;
+    await b.sql`insert into alertas (chave, tipo, codigo_rastreio, detalhes)
+      values (${`historico_reescrito:${codigo}`}, 'historico_reescrito', ${codigo}, ${b.sql.json({ antes: 3, depois: 3 })})`;
+    const r2 = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC3, OC2, OC1] });
+    assert.equal(r2.mudouHistorico, true, "a ordem guardada foi corrigida");
+    assert.deepEqual(r2.alertas, []);
+    assert.equal((await b.sql`select 1 from alertas where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null`).length, 0);
+  });
+
+  it("historico_reescrito verdadeiro (ocorrência no meio) fica aberto nas releituras seguintes, mesmo com o histórico invertido", async () => {
+    const codigo = "RCMEIO";
+    const meio = { tipo: "atraso_transferencia", descricao: "Atraso", local: "Recife/PE", ocorrido_em: "2026-12-04T10:10:00-03:00" };
+    const resumo = item(codigo, { status: "em_transferencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
+    await gravarDaLista(b.sql, resumo, null);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC1, OC2, OC3] });
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC3, OC2, meio, OC1] });
+    assert.ok(r.alertas.includes(`historico_reescrito:${codigo}`), "I8 violada: inserção no meio");
+    const eventos = await b.sql`select tipo from ocorrencias where codigo_rastreio = ${codigo} order by seq`;
+    assert.deepEqual(eventos.map((e) => e.tipo), ["entrega_registrada", "atraso_transferencia", "coleta_realizada", "saida_filial"]);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC3, OC2, meio, OC1] });
+    const abertos = await b.sql`select detalhes from alertas where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null`;
+    assert.equal(abertos.length, 1, "o alerta verdadeiro continua aberto");
+  });
+
+  it("ausência: lista (inclusive no caminho de regressão) e detalhe 200 limpam a marca e resolvem o alerta", async () => {
+    const codigo = "RCAUS";
+    const marcar = async () => {
+      await b.sql`update entregas set ausente_no_portal = true, ausente_desde = now() where codigo_rastreio = ${codigo}`;
+      await b.sql`insert into alertas (chave, tipo, codigo_rastreio) values (${`ausente:${codigo}`}, 'ausente_no_portal', ${codigo})`;
+    };
+    const estado = async () => {
+      const [l] = await b.sql<{ ausente_no_portal: boolean; ausente_desde: Date | null; aberto: boolean }[]>`
+        select ausente_no_portal, ausente_desde,
+          exists (select 1 from alertas where chave = ${`ausente:${codigo}`} and resolvido_em is null) as aberto
+        from entregas where codigo_rastreio = ${codigo}`;
+      return l!;
+    };
+    const resumo = item(codigo, { status: "em_transferencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
+    await gravarDaLista(b.sql, resumo, null);
+    // Lista normal.
+    await marcar();
+    const r1 = await gravarDaLista(b.sql, resumo, 3);
+    assert.equal(r1!.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    // Caminho de regressão da lista (atualizado_em menor que o guardado).
+    await marcar();
+    const r2 = await gravarDaLista(b.sql, item(codigo, { status: "coletada" }), 3);
+    assert.equal(r2!.regressao, true);
+    assert.equal(r2!.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    // Detalhe 200: limpa e grava visto_em e visto_varredura.
+    await marcar();
+    await b.sql`update entregas set visto_em = now() - interval '1 hour', visto_varredura = 1 where codigo_rastreio = ${codigo}`;
+    const d = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC1, OC2, OC3] }, { codigoEsperado: codigo, varreduraId: 9 });
+    assert.equal(d.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    const [v] = await b.sql<{ recente: boolean; visto_varredura: number }[]>`
+      select visto_em > now() - interval '1 minute' as recente, visto_varredura from entregas where codigo_rastreio = ${codigo}`;
+    assert.deepEqual({ ...v }, { recente: true, visto_varredura: 9 });
+  });
 });
