@@ -1,0 +1,223 @@
+# Plano de trabalho
+
+Revisão 4 — 2026-12-04 (Brasília). Incorpora seis revisões críticas independentes:
+- Rev. 1: Sonnet;
+- Rev. 2: Sonnet e Opus;
+- Rev. 3: Haiku, Sonnet e Opus.
+
+Também incorpora verificações feitas nas amostras. Documento vivo.
+
+## Contexto e prazos
+
+Desafio em `desafio.md`. **Acesso ao portal até terça 08/12 07:00; envio do repositório até 08/12 11:00.** O tempo é limitado, então o planejamento formal é curto e corre em paralelo com a construção. Depois que o acesso fecha, nada mais pode ser validado contra o portal real; a partir daí, só correções triviais e documentação.
+
+## O que já foi feito
+
+1. Leitura do manual e transcrição para `desafio.md`.
+2. Login e exploração mínima do portal; bundle do front-end salvo em `bundle/`, que pode ser servido localmente.
+3. Análise estática do bundle: rotas, chamadas de API, autenticação, erros, enums.
+4. Lote único de 12 requisições somente leitura, salvo em `amostras-api/` com segredos redigidos. Total até agora: ~23 requisições à API e ~8 a arquivos estáticos, nenhum 429.
+5. Schemas Zod de todas as rotas (`packages/contratos`), validados contra as amostras e com testes negativos.
+
+## O que se sabe do portal
+
+- **API:** JSON em `/api/_/...`. O front-end envia `X-RC-Client: portal-web/3.4.1`.
+- **Sessão:**
+  - `POST /auth/sessao` devolve um JWT (~4 min) e o cookie HttpOnly `rc_rt` (8 h).
+  - `POST /auth/renovar` usa o cookie e **funciona com o token já expirado** (observado).
+  - Token vencido em rota autenticada devolve 401 `token_expirado`.
+  - **O login tem limite próprio** (`limite_excedido`).
+- **Dados:**
+  - `GET /v2/entregas`, paginado por offset (`pagina`, `por_pagina`).
+  - Filtros: `status`, `uf_destino`, `busca`, `atualizado_desde`.
+  - `ordenar` aceita `-criado_em`, `-atualizado_em` e `atualizado_em`.
+  - A lista traz todos os campos escalares e a `ultima_ocorrencia`. O histórico completo só vem no detalhe.
+- **Conta:**
+  - `GET /conta/estado` com `liberado=false` → ambiente em preparação; com `encerrado=true` → acesso terminou.
+  - O login pode falhar com `acesso_expirado` ou `conta_nao_ativada`.
+- **Painel:** `GET /v2/painel/resumo` traz contagens por status e criadas por dia. Serve de auditor e de termômetro de crescimento.
+- **Limite:**
+  - `X-RateLimit-Limit: 20`, com reset de 3–5 s, nas rotas `/v2`.
+  - 429 → "Muitas consultas em sequência".
+  - 503 em HTML = manutenção.
+- **Volume crescendo e acelerando:** criadas por dia 20 → 138 (03/12) → 402 (04/12, dia parcial). Em 04/12 havia ~1.729 entregas; na demo podem ser **5–8 mil**. Isso dá ~5–8 mil requisições de detalhe, de 22 a 45 min no limite. É preciso medir de novo.
+
+### Fatos verificados nas amostras
+
+**16 entregas distintas.** As entregas cobrem só 5 dos 8 status: faltam `aguardando_coleta`, `em_transferencia` e `em_rota_entrega`. A primeira versão deste plano dizia "20/20" contando repetições; foi corrigido.
+
+- `atualizado_em` é igual ao `ocorrido_em` da última ocorrência (16/16).
+- Os históricos vêm em ordem cronológica, e o último item do histórico é igual a `ultima_ocorrencia` (16/16).
+- O status corresponde ao tipo da última ocorrência (16/16, nos 5 status cobertos).
+- Diferença de 78 contra 77 canceladas entre a lista e o painel: são capturas feitas com 15 min de intervalo. Não é inconsistência.
+
+**Ressalvas:**
+- A amostra é pequena e enviesada.
+- `atualizado_em` é um **horário de negócio** (o da ocorrência), não o horário em que o portal gravou o dado. Uma ocorrência registrada com data retroativa pode ter `atualizado_em` anterior a mudanças que já vimos.
+- Nada garante que uma alteração sem ocorrência avance `atualizado_em`.
+
+Por isso há margem de sobreposição e reconciliação por conteúdo.
+
+### Lote de validação (~8–10 requisições espaçadas, somente leitura, script fechado que aborta em qualquer 4xx inesperado)
+
+| Dúvida | Por que importa | Como |
+|---|---|---|
+| `ordenar=-atualizado_em` e `-criado_em` vêm de fato em ordem decrescente? Há empates? | Base dos dois algoritmos de paginação | 2 páginas pequenas de cada |
+| `atualizado_desde` filtra por `atualizado_em`? Formatos aceitos (com fuso, sem fuso, UTC, só minutos)? Inclusivo? | Otimização opcional do incremental (o algoritmo não depende disso) | 3–4 requisições com fronteira conhecida |
+| `por_pagina=100`: aceito, recortado ou erro? | Custo das varreduras: 50–80 páginas contra 250–400 | 1 requisição, comparando o `por_pagina` devolvido |
+| `X-RC-Client` com valor próprio (`rotacerta-sync/0.1`) é aceito? Se não for, qual é o erro? | Identificar-se honestamente | Valor próprio em todo o lote; se recusar, recuar para o valor do portal e documentar no README |
+| `/auth/renovar` troca o cookie `rc_rt`? | Se trocar e o coletor ignorar, a sessão quebra | Observar se vem `Set-Cookie`, sem registrar o valor |
+| Um segundo login derruba a sessão anterior? | Navegador aberto na demo pode expulsar o coletor | **Por último e uma única vez**: 1 login novo e teste da sessão antiga |
+| Taxa de criação atual | Dimensionar a carga da demo | 1 requisição a `painel/resumo` |
+
+**Fora do lote, observado passivamente na etapa 7, sem saturar o limite:**
+- janela do limite (fixa ou deslizante, por token ou por conta);
+- formato real do 429;
+- "atraso de visibilidade" (`buscado_em − atualizado_em`);
+- mudanças sem avanço de `atualizado_em`.
+
+Para a última, relemos ~10 entregas após ~30 min e comparamos o hash.
+
+Nunca provocar 429, enumerar códigos de rastreio, usar `por_pagina` extremo ou testar rotas que o front-end não usa (ex.: `/v1`). Isso parece exploração.
+
+## Princípio de paginação
+
+> **Paginar por offset em ordem decrescente de um campo que só cresce.**
+
+Quando uma entrega é criada ou atualizada, ela vai para o **topo** da lista, que é a região já lida. A região ainda não lida só se desloca para baixo. O resultado são **duplicatas, inofensivas com dedupe, nunca saltos**. Saltos só acontecem com remoções ou empates instáveis, e são pegos pela autoverificação contra `total`.
+
+Esse princípio corrige dois erros das revisões anteriores:
+- **Ordem crescente com offset pula itens:** uma entrega atualizada sai do meio e todas as seguintes recuam uma posição (achado da Rev. 2).
+- **O "keyset sempre na página 1" era ambíguo** e dependia de a semântica de `atualizado_desde` ser exata (achado da Rev. 3).
+
+## Decisões
+
+### Arquitetura
+
+| Decisão | Motivo |
+|---|---|
+| TypeScript em tudo (Node 24, pnpm, Zod 4, React, PostgreSQL) | Uma tipagem compartilhada; o candidato domina TS |
+| O banco é o cache: a interface só lê do nosso banco | Portal fora do ar não derruba a interface |
+| Compose com Postgres (com healthcheck) e **uma imagem da aplicação**. Um serviço `migrar` roda uma vez e os demais dependem dele. `api` serve a API e a interface estática. `coletor` roda isolado, com **uma única instância** garantida por `pg_advisory_lock` | Menos peças; sem corrida de migrações; sem dois coletores com duas sessões |
+| Portal falso mínimo, com o mesmo código em dois modos: servidor executável e servidor in-process nos testes. Fixtures = respostas reais. Gerador de milhares de entregas pela máquina de estados. Falhas injetáveis: 429, 503 HTML, 401, lentidão, JSON truncado, campo novo, `liberado=false`, `encerrado=true`, remoção, data retroativa, data futura, mudança sem ocorrência. Serve o `bundle/` versionado | Testar sem tráfego observado e cobrir os cenários de correção. É também a **contingência da demo** (`PORTAL_URL` apontando para o falso, documentado com honestidade no README) caso o acesso esteja fechado |
+
+### Sessão e conta
+
+| Decisão | Motivo |
+|---|---|
+| **Sessão persistida no Postgres**: `rc_rt` e JWT, nunca em log | Reinícios não gastam login |
+| Renovação sob **lock**; login só se a renovação falhar; relogin com backoff respeitando `limite_excedido`; **contador e orçamento de logins** no log | O limite do login pode bloquear justamente na demo |
+| `/conta/estado` com `liberado=false`, `encerrado=true` ou login `acesso_expirado` → **modo de espera**: consulta `/conta/estado` a cada ~60 s sem logar, mostra o estado na interface e retoma sozinho. **O processo nunca sai** | A equipe pode alternar esses estados; sair causaria laço de reinício e de logins |
+| Política de concorrência com o navegador definida depois do lote de validação | Se uma sessão derruba a outra, a demo precisa de um roteiro |
+
+### Sincronização
+
+| Decisão | Motivo |
+|---|---|
+| **Um único escalonador** com **concorrência 1** e um **limitador global** (balde de tokens com taxa fixa abaixo do limite; respeita `Retry-After`, depois `X-RateLimit-Reset`, depois backoff exponencial). Toda requisição passa por ele. **Timeout** por requisição | Ordem de aplicação garantida; `Remaining` coerente; bom cliente; mais simples de explicar que percentuais por fase |
+| Prioridades na fila do escalonador: **detalhe pedido pela interface** > **incremental** > detalhes de mudanças > detalhes de não finais (mais recentes primeiro) > detalhes de finais > reconciliação. Fila deduplicada por código (pedido repetido eleva a prioridade, não duplica) | O que a equipe olha vem primeiro; o incremental nunca espera a carga |
+| **Fase A:** `ordenar=-criado_em`, `por_pagina` máximo aceito, dedupe. Lê `total` no início. **Autoverificação:** códigos distintos ≥ `total` e soma do `painel/resumo`; se faltar, faz passada complementar. O cursor da fase A e a marca "fase A concluída" ficam persistidos. Reinício: retoma o cursor (upsert torna seguro refazer páginas) | Princípio de paginação; critério explícito de "carga completa"; reinício definido |
+| **Incremental:** a cada 5–10 s com jitter (modo demo; 30–60 s em modo repouso), `ordenar=-atualizado_em` da página 1 em diante até achar item com `atualizado_em < marca − margem`; dedupe; a marca avança para o maior `atualizado_em` visto, **limitada pelo relógio do portal** (cabeçalho `Date`). `atualizado_desde = marca − margem` só como otimização, se validado. Roda **durante** a fase B | Princípio de paginação; margem cobre empates, gravação atrasada e datas um pouco retroativas; data futura não cega o incremental; tráfego ocioso baixo |
+| **Margem** inicial de alguns minutos, calibrada pelo atraso de visibilidade medido na etapa 7 | Valor fundamentado em medição, não em chute |
+| **Gravação:** com concorrência 1, as respostas são aplicadas na ordem. Se `atualizado_em` regredir, o detalhe é buscado de novo; **confirmada a regressão, o portal vence** e o log registra a anomalia | Resolve a tensão entre "não regredir por erro" e "o portal é a fonte da verdade" |
+| **Histórico** substituído por inteiro a cada detalhe, na **mesma transação** da entrega. `historico_ate` = `atualizado_em` do detalhe aplicado. **Pendente** se `atualizado_em ≠ historico_ate` **ou** se a `ultima_ocorrencia` da lista for diferente da última guardada. Se o histórico novo vier **menor** que o guardado, grava mas alerta | Atomicidade; não depende só da hipótese sobre `atualizado_em` |
+| Detalhe com falha: tentativas limitadas com backoff; 404 → candidata a ausente; `formato_inesperado` → grava o bruto e alerta | Itens problemáticos não consomem o orçamento para sempre |
+| **Reconciliação** periódica (período definido pelo orçamento medido; ~15–30 min no modo demo): varredura completa por `-criado_em` comparando **hash do JSON bruto normalizado, incluindo `ultima_ocorrencia`**; divergência → detalhe. Uma entrega só vira `ausente_no_portal` se faltar numa **varredura completa sem erro** **e** o detalhe devolver **404**; volta ao normal se reaparecer. Contagens contra `painel/resumo` só alertam após divergência persistente em 2 ciclos | Pega mudanças sem ocorrência, ocorrências retroativas e remoções, sem falso alarme na frente da equipe |
+
+### Dados e validação
+
+| Decisão | Motivo |
+|---|---|
+| Por item, só `codigo_rastreio` e `atualizado_em` são obrigatórios. Se o item não passa no schema completo: o **JSON bruto** (a verdade mais recente) é gravado, os campos tipados que falharam **mantêm o valor anterior**, a entrega fica marcada `formato_inesperado` com a lista de campos, e há aviso no log e na interface. **Um item nunca derruba a página nem o ciclo** | "Não deve quebrar" sem esconder a quebra de contrato |
+| Envelope inesperado (sem `itens` ou `total`) → falha da rota: saúde degradada e backoff | Distingue item ruim de rota ruim |
+| JSON bruto guardado; campos desconhecidos preservados nele; enums abertos | Preserva informação nova e o texto original das datas |
+| Status **gravado literalmente**; a máquina de estados (status × última ocorrência) só gera alertas | "Guarde o status como o portal informa" |
+| `numeric` para dinheiro e peso; `timestamptz` para datas | Float acumula erro; fuso explícito |
+| Nunca registrar token, cookie, senha ou `envio_link`; `.gitignore` cobre `.env` e `.env.*`, exceto `.env.example` | Credenciais fora do código e dos logs |
+| `User-Agent` e `X-RC-Client` com valor próprio, se o portal aceitar | Não se passar pelo front-end deles |
+
+### Interface
+
+| Decisão | Motivo |
+|---|---|
+| Lista com filtro por status, paginação e busca; ordenação e 20 por página como o portal. **Valores do filtro de status vindos do banco**, não de uma lista fixa | Requisito; comparação lado a lado; status novo aparece sozinho |
+| **Atualização automática** (polling da API a cada 3–5 s) e "sincronizado há X s" | "Tempo próximo ao real" diante da equipe |
+| Ao abrir o detalhe de uma entrega com histórico pendente, a interface **pede o detalhe com prioridade máxima** (via fila no banco) e mostra "buscando…". Enquanto isso, destaca a `ultima_ocorrencia` da lista com "atualizando" | Na demo, nenhuma entrega aberta fica com o histórico velho; a carga longa não aparece como erro |
+| Entregas `ausente_no_portal` escondidas por padrão, com filtro próprio | Contagem e paginação iguais às do portal |
+| Página **"Sincronização"**: modo do coletor, último ciclo, saúde por rota, fila e progresso da carga, históricos pendentes, contagem local × `painel/resumo`, entregas ausentes e com formato inesperado, contadores de requisições e logins | Prova ao vivo; feedback gradual; complementa os logs |
+
+## Sequência de etapas
+
+Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de tempo: a etapa 13 precisa acontecer **com folga antes do fim do acesso** (terça 07:00).
+
+| # | Etapa | Depende de |
+|---|---|---|
+| 1 | `git init` com checagem de segredos; diário (`docs/jornada.md`), atualizado em tempo real a partir daqui | — |
+| 2 | Lote de validação no portal | 1 |
+| 3 | Esqueleto andante: Compose (Postgres, `migrar`, `api`, `coletor` vazios), imagem única | 1 |
+| 4 | `docs/modelo.md` curto (máquina de estados, invariantes, modelo de carga), limitado a pouco tempo | 2 (paralelo a 3) |
+| 5 | Portal falso mínimo, com gerador de volume | 2 |
+| 6 | Núcleo do coletor **já com** escalonador, limitador, timeout, tratamento de 429/503, sessão persistida, modo de espera, fase A, fila de detalhes e incremental | 3, 5 |
+| 7 | **Testes de cenário** no portal falso: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada), conferir que **base = portal** | 6 |
+| 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir duração da carga, atraso de visibilidade, comportamento do limite e da sessão; reconciliação em **modo observação**; reler ~10 entregas após ~30 min | 7 |
+| 9 | Reconciliação completa; ajustes a partir das medições | 8 |
+| 10 | API e interface (lista, detalhe com busca sob demanda, atualização automática, página Sincronização) | 3 (paralelo a 5–9, com dados do portal falso) |
+| 11 | DDD estratégico em 1 página — **extra**, não bloqueia nada | 4 |
+| 12 | README (com seção explícita **"como descobri o funcionamento do portal"**, vinda de `jornada.md`), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 |
+| 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 |
+| 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 |
+
+**Orçamento de cargas completas no portal real:**
+- 1 na etapa 8;
+- no máximo 1 repetição depois das correções;
+- 1 no ensaio (etapa 13);
+- a da demo.
+
+**Caminho mínimo, se o tempo apertar** (nesta ordem):
+1. Esqueleto do Compose.
+2. Coletor com escalonador, limitador, sessão persistida, modo de espera, fase A com autoverificação e fila de detalhes.
+3. Incremental com margem.
+4. API de lista e detalhe.
+5. Interface com atualização automática e busca de detalhe sob demanda.
+6. Reconciliação por contagem.
+7. README honesto.
+
+**Extras:**
+- busca;
+- página Sincronização completa;
+- reconciliação por hash;
+- falhas avançadas no portal falso;
+- DDD;
+- mapa de contexto.
+
+## Documentação (curta, em paralelo)
+
+- `docs/jornada.md`: diário cronológico, 3–5 linhas por marco. Registra o que se pediu, o que a IA errou ou foi corrigida e como se percebeu, **escrito à medida que acontece**. É material da Parte 2 da demo. Episódios já ocorridos que precisam constar:
+  - leitura do PDF com o repositório vazio e conversão para Markdown;
+  - login e mapeamento das requisições a partir do bundle;
+  - `index.html` que não abria (erro de caminho da IA) e a porta 8000 ocupada;
+  - tipagem com Zod e testes negativos;
+  - ideias do candidato: portal falso, falha parcial por rota, matematizar (grafos), DDD;
+  - regras do candidato para agentes (nunca Fable sem ordem direta; modelo e esforço proporcionais);
+  - análise das skills de DDD;
+  - **rodadas de revisão por agentes**, propostas pelo candidato:
+    - Rev. 1: Sonnet;
+    - Rev. 2: Sonnet × Opus;
+    - Rev. 3: Haiku × Sonnet × Opus.
+    
+    Com o que cada rodada encontrou, incluindo o bug de paginação e o erro factual "20/20" (eram 16 entregas), e a comparação entre os modelos;
+  - decisão de não perguntar à equipe e preparar o sistema para o pior caso.
+- `docs/modelo.md`: máquina de estados (Mermaid), invariantes I1…In (observada × hipótese), modelo de carga e o princípio de paginação.
+- `docs/dominio.md` (extra): DDD estratégico em 1 página.
+- Decisões: neste plano.
+
+Tudo deve ser revisado e entendido pelo candidato: na demo, ele precisa explicar com as próprias palavras. As revisões apontaram que mecanismos demais aumentam a superfície da defesa; por isso a Rev. 4 trocou percentuais adaptativos por um limitador único e unificou a paginação num só princípio.
+
+## Ações que dependem do candidato
+
+- ~~Perguntar à equipe como a demo acessa o portal depois que os dados fecham~~ → **decidido: não perguntar.** Lidar com pouca informação faz parte da avaliação, e o manual recusa dúvidas sobre o portal "porque descobrir isso é o desafio". O sistema é preparado para os dois casos:
+  - **melhor caso:** acesso reaberto, sincronização normal;
+  - **pior caso:** modo de espera com dados já sincronizados, retomada automática e contingência com o portal falso, documentada com honestidade no README.
+- ~~Repositório público ou privado~~ → **decidido:** privado no GitHub do candidato durante o desenvolvimento e publicado depois. Se continuar privado no envio, dar acesso de leitura ao usuário que a equipe informar.
+- ~~`bundle/` no repositório~~ → **decidido:** vai para o repositório. *Ressalva dos três revisores da Rev. 3:* publicar o front-end do parceiro num repositório **público** pode contrariar "trate o portal como parceiro real". Reavaliar antes de tornar o repositório público.
+- ~~Nome do candidato nas amostras~~ → **decidido:** mantido; o candidato não se importa.

@@ -1,0 +1,72 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "server": "nginx",
+    "x-ratelimit-limit": "20",
+    "x-ratelimit-remaining": "18",
+    "x-ratelimit-reset": "5",
+    "content-length": "1432"
+  },
+  "corpo": {
+    "codigo_rastreio": "RCOOHC3GL07P",
+    "nota_fiscal": "127821",
+    "pedido_cliente": "PED-359932",
+    "destinatario": {
+      "nome": "Materiais de Construção Macedo EIRELI",
+      "cidade": "Campina Grande",
+      "uf": "PB"
+    },
+    "origem": {
+      "cidade": "Curitiba",
+      "uf": "PR"
+    },
+    "peso_kg": 430.2,
+    "volumes": 6,
+    "valor_mercadoria": 51236.36,
+    "valor_frete": 1881.25,
+    "status": "entregue",
+    "previsao_entrega": "2026-12-08",
+    "entregue_em": "2026-12-04T19:24:21-03:00",
+    "criado_em": "2026-12-04T17:57:59-03:00",
+    "atualizado_em": "2026-12-04T19:24:21-03:00",
+    "ultima_ocorrencia": {
+      "tipo": "entrega_realizada",
+      "descricao": "Entrega realizada com sucesso",
+      "local": "Campina Grande/PB",
+      "ocorrido_em": "2026-12-04T19:24:21-03:00"
+    },
+    "ocorrencias": [
+      {
+        "tipo": "entrega_registrada",
+        "descricao": "Entrega registrada no sistema da transportadora",
+        "local": "Unidade Curitiba/PR",
+        "ocorrido_em": "2026-12-04T17:57:59-03:00"
+      },
+      {
+        "tipo": "coleta_realizada",
+        "descricao": "Coleta realizada no remetente",
+        "local": "Unidade Curitiba/PR",
+        "ocorrido_em": "2026-12-04T18:21:22-03:00"
+      },
+      {
+        "tipo": "saida_filial",
+        "descricao": "Objeto em transferência para a unidade de destino",
+        "local": "Unidade Curitiba/PR",
+        "ocorrido_em": "2026-12-04T18:42:32-03:00"
+      },
+      {
+        "tipo": "saiu_para_entrega",
+        "descricao": "Objeto saiu para entrega ao destinatário",
+        "local": "Campina Grande/PB",
+        "ocorrido_em": "2026-12-04T19:03:05-03:00"
+      },
+      {
+        "tipo": "entrega_realizada",
+        "descricao": "Entrega realizada com sucesso",
+        "local": "Campina Grande/PB",
+        "ocorrido_em": "2026-12-04T19:24:21-03:00"
+      }
+    ]
+  }
+}

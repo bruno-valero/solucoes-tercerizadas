@@ -1,0 +1,107 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "1928",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCA7X3UAOJ2R",
+        "nota_fiscal": "530316",
+        "pedido_cliente": "PED-797861",
+        "destinatario": {
+          "nome": "Casa Fernandes Ltda.",
+          "cidade": "Blumenau",
+          "uf": "SC"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 16.33,
+        "volumes": 1,
+        "valor_mercadoria": 51607.81,
+        "valor_frete": 1561.3,
+        "status": "ocorrencia",
+        "previsao_entrega": "2026-12-09",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T18:37:45-03:00",
+        "atualizado_em": "2026-12-04T19:40:12-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "atraso_transferencia",
+          "descricao": "Atraso na transferência entre unidades",
+          "local": "Blumenau/SC",
+          "ocorrido_em": "2026-12-04T19:40:12-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC3C2SVNP8QR",
+        "nota_fiscal": "710983",
+        "pedido_cliente": "PED-110333",
+        "destinatario": {
+          "nome": "Atacado Cassiano Ltda.",
+          "cidade": "Feira de Santana",
+          "uf": "BA"
+        },
+        "origem": {
+          "cidade": "Belo Horizonte",
+          "uf": "MG"
+        },
+        "peso_kg": 317.33,
+        "volumes": 24,
+        "valor_mercadoria": 12973.1,
+        "valor_frete": 643.06,
+        "status": "ocorrencia",
+        "previsao_entrega": "2026-12-06",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T18:29:13-03:00",
+        "atualizado_em": "2026-12-04T19:36:55-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "atraso_transferencia",
+          "descricao": "Atraso na transferência entre unidades",
+          "local": "Feira de Santana/BA",
+          "ocorrido_em": "2026-12-04T19:36:55-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC9OMEIFYX2E",
+        "nota_fiscal": "213889",
+        "pedido_cliente": "PED-175807",
+        "destinatario": {
+          "nome": "Supermercado Alves Ltda.",
+          "cidade": "Fortaleza",
+          "uf": "CE"
+        },
+        "origem": {
+          "cidade": "Contagem",
+          "uf": "MG"
+        },
+        "peso_kg": 19.38,
+        "volumes": 19,
+        "valor_mercadoria": 46143.98,
+        "valor_frete": 1399.82,
+        "status": "ocorrencia",
+        "previsao_entrega": "2026-12-09",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T18:25:26-03:00",
+        "atualizado_em": "2026-12-04T19:32:37-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "avaria",
+          "descricao": "Avaria identificada na carga durante a transferência",
+          "local": "Fortaleza/CE",
+          "ocorrido_em": "2026-12-04T19:32:37-03:00"
+        }
+      }
+    ],
+    "pagina": 1,
+    "por_pagina": 5,
+    "total": 3,
+    "total_paginas": 1
+  }
+}

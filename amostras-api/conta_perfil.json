@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "71",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "Connection": "close"
+  },
+  "corpo": {
+    "nome": "Bruno Fernandes Valero Nunes",
+    "respondido": true,
+    "questoes": []
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "952",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "codigo_rastreio": "RCUHP8EUZMKW",
+    "nota_fiscal": "958040",
+    "pedido_cliente": "PED-340955",
+    "destinatario": {
+      "nome": "Drogaria Casa Grande Ltda.",
+      "cidade": "Piracicaba",
+      "uf": "SP"
+    },
+    "origem": {
+      "cidade": "Joinville",
+      "uf": "SC"
+    },
+    "peso_kg": 9.74,
+    "volumes": 25,
+    "valor_mercadoria": 16021.15,
+    "valor_frete": 488.43,
+    "status": "cancelada",
+    "previsao_entrega": "2026-12-08",
+    "entregue_em": null,
+    "criado_em": "2026-12-04T19:04:11-03:00",
+    "atualizado_em": "2026-12-04T19:27:04-03:00",
+    "ultima_ocorrencia": {
+      "tipo": "cancelamento",
+      "descricao": "Entrega cancelada a pedido do embarcador",
+      "local": "Unidade Joinville/SC",
+      "ocorrido_em": "2026-12-04T19:27:04-03:00"
+    },
+    "ocorrencias": [
+      {
+        "tipo": "entrega_registrada",
+        "descricao": "Entrega registrada no sistema da transportadora",
+        "local": "Unidade Joinville/SC",
+        "ocorrido_em": "2026-12-04T19:04:11-03:00"
+      },
+      {
+        "tipo": "cancelamento",
+        "descricao": "Entrega cancelada a pedido do embarcador",
+        "local": "Unidade Joinville/SC",
+        "ocorrido_em": "2026-12-04T19:27:04-03:00"
+      }
+    ]
+  }
+}

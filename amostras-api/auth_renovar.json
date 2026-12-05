@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "368",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "Connection": "close"
+  },
+  "corpo": {
+    "access_token": "<REDIGIDO>",
+    "expira_em": "2026-12-04T19:44:41-03:00",
+    "liberado": true
+  }
+}

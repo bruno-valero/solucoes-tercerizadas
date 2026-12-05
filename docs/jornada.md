@@ -1,0 +1,87 @@
+# Diário da jornada
+
+Registro cronológico de como o raciocínio evoluiu e de como foi a interação entre o candidato e a IA (Claude Code). Cada marco segue o formato:
+- **Pedido:** o que o candidato pediu;
+- **O que aconteceu:** o que a IA fez;
+- **Correções:** o que errou ou foi corrigido, e como se percebeu.
+
+Escrito à medida que acontece. Os marcos 1 a 12 foram registrados no fim da fase de planejamento, a partir da conversa, antes do primeiro commit.
+
+---
+
+## 1. Ponto de partida: só um PDF (04/12, noite)
+
+- **Repositório vazio**, só com o manual do candidato em PDF. A IA leu o PDF e gerou um `CLAUDE.md` com os requisitos.
+- **Pedido do candidato:** converter o PDF para Markdown, porque ler PDF custa caro para a IA (cada página vira imagem). Isso virou o `desafio.md`.
+
+## 2. Primeiro contato com o portal
+
+- O candidato passou login e senha e pediu para a IA entrar no portal e entender do que se tratava.
+- **A IA percebeu que é uma SPA React** e descobriu a API lendo o bundle JavaScript, em vez de clicar em tudo. Com isso entendeu a autenticação por JWT de ~4 min, renovada por cookie de 8 h, e encontrou os cabeçalhos de limite (20 requisições por janela de ~3–5 s).
+- **Cuidado desde o início:** poucas requisições e espaçadas, porque o manual diz que a equipe observa o tráfego.
+
+## 3. Mapear as páginas sem tocar no portal
+
+- **Ideia do candidato:** descobrir o que cada página pede à API "sem fazer requisições", olhando o que o navegador carrega. Ele percebeu pelo Ctrl+U que era React (`<div id="root">`) e sugeriu dois agentes em paralelo, com cuidado para não derrubar o portal.
+- **A IA argumentou que um agente bastava:** o bundle salvo já continha as rotas, as chamadas e o visual, então a análise podia ser offline, com zero tráfego. O candidato pediu para salvar o bundle no repositório, para não depender de baixá-lo de novo.
+
+## 4. Erros que o candidato percebeu na prática
+
+- **O `index.html` salvo não abria a página.** A IA tinha salvo o JS no lugar errado: o HTML aponta para `/assets/...`. Além disso, módulos ES não carregam via `file://`. Correção: espelhar os caminhos do site e servir por HTTP.
+- **A porta 8000 estava ocupada** (`Address already in use`). Correção: usar a 8080.
+- **O login local deu 501:** o servidor estático não aceita POST. O candidato colou o que viu no F12, e a IA explicou que isso **provava** que nada chegava ao portal real.
+
+## 5. Coletar o máximo localmente, num único lote
+
+- **Pedido do candidato:** baixar CSS e o que mais fosse útil, de uma vez, para não ser bloqueado.
+- **A IA planejou offline antes de pedir qualquer coisa.** Descobriu que os tipos de ocorrência **não estão no bundle**, então só amostras de entregas devolvidas, canceladas e com ocorrência os revelariam. Descobriu também que **o login tem limite próprio**, então reusou o cookie em vez de logar de novo.
+- Resultado: 12 requisições espaçadas, nenhum 429, amostras salvas com segredos redigidos, mais o CSS e as fontes.
+
+## 6. Tipagem com Zod
+
+- O candidato escolheu **TypeScript em tudo**, com Zod, para ter uma tipagem só. A alternativa era a stack deles (Python/FastAPI).
+- Schemas de todas as rotas, cada campo marcado como **observado** (resposta real) ou **inferido** (bundle). Política: campo novo não quebra, formato errado reprova.
+- **Testes negativos:** a IA mostrou que o validador também *reprova* casos ruins, porque um validador que só aprova não prova nada.
+
+## 7. Ideias do candidato que mudaram o desenho
+
+- **Cache e feedback de "pode estar desatualizado".** A IA ajustou a ideia: o próprio banco é o cache, e um checkpoint substitui a retentativa da mesma requisição.
+- **Falha parcial:** o candidato apontou que **algumas rotas podem cair e outras não**. A IA tratava "portal fora do ar" como uma coisa só. Isso virou saúde por rota e frescor por entrega.
+- **Portal falso:** a IA ajustou "capturar todas as respostas" (~1.750 requisições observadas) para um **simulador**.
+- **Matematizar (grafos):** do grafo de dependências, da proveniência dos dados e da máquina de estados saíram invariantes, a reconciliação com o painel e a regra de monotonicidade. Antes disso, a IA só tinha a tabela de falhas, implícita.
+- **DDD:** o insight foi que o domínio central (core) é a **sincronização**, não a logística, com o portal como externo via ACL e Conformist.
+
+## 8. Regras do candidato para agentes
+
+- Nunca usar o Fable sem ordem direta, porque é o que mais gasta.
+- Modelo e esforço proporcionais à tarefa, sempre na versão mais recente.
+- Planos são **sequências de etapas por dependência**, nunca agenda por dias. A IA tinha feito um cronograma por dia e foi corrigida.
+
+## 9. Análise das skills de DDD
+
+- O candidato suspeitou que as skills eram feitas para C# e pediu análise antes do uso.
+- **Resultado:** são conceituais e não citam nenhuma linguagem. O estilo é o DDD "clássico" (Aggregate Roots e rastreabilidade formal), o que pede adaptação para TS: núcleo funcional com funções puras, não classes. A decisão foi usar só a primeira skill, numa passada leve.
+
+## 10. Revisões independentes por agentes (ideia do candidato)
+
+O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contexto da conversa, e comparar modelos.
+
+| Rodada | Revisores | Principais achados |
+|---|---|---|
+| Rev. 1 | Sonnet | O acesso fecha antes da demo; faltavam as etapas de entrega; detectar remoções; o cookie pode rotacionar; **o planejamento estava desproporcional ao prazo** |
+| Rev. 2 | Sonnet × Opus | **Opus achou um bug de lógica da IA:** paginar por offset em ordem crescente de `atualizado_em` **pula itens**, porque uma entrega atualizada vai para o fim e as seguintes recuam uma posição. Sonnet: `historico_ate`, roteiro da demo, imagem Docker única |
+| Rev. 3 | Haiku × Sonnet × Opus | **Haiku achou um erro factual da IA:** "20/20 amostras" eram 16 entregas distintas (contava repetições). Também propôs o incremental em ordem decrescente. Sonnet: detalhe sob demanda pela interface. Opus: `atualizado_em` é horário de negócio; marca limitada pelo relógio do portal |
+
+- **Comparação de modelos:** na Rev. 3, o Haiku, o mais barato, fez a revisão mais incisiva, embora tenha gastado mais tokens. Os três convergiram nos riscos principais.
+- **Como a IA tratou as revisões:** verificou nas amostras cada fato que pôde verificar antes de aceitar. Assim confirmou que `atualizado_em` é igual à última ocorrência e que o 78 × 77 era só diferença de horário de captura. Também rejeitou o que contrariava decisões do candidato, como os marcos por dia.
+- **Síntese:** o **princípio único de paginação**, "offset em ordem *decrescente* de um campo que só cresce": movimentos vão para o topo já lido e geram só duplicatas, nunca saltos.
+
+## 11. Pouco contexto faz parte do teste
+
+- A IA sugeriu perguntar à equipe como a demo acessaria o portal depois que os dados fecham.
+- **O candidato decidiu não perguntar:** resolver com pouca informação faz parte da avaliação. O sistema será preparado para o pior caso (modo de espera, dados já sincronizados, retomada automática, contingência com o portal falso) e para o melhor.
+
+## 12. Início da execução
+
+- **Plano final:** Revisão 4, em `docs/plano.md`, com 14 etapas por dependência.
+- **Estratégia de execução:** a IA orquestra. Tarefas que dependem do contexto da conversa ou de credenciais ficam com ela; tarefas de código bem especificadas vão para agentes em worktrees isoladas, seguindo as regras de modelo.

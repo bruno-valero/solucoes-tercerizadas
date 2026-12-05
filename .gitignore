@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+
+# Credenciais: nunca versionar. O exemplo fica versionado.
+.env
+.env.*
+!.env.example

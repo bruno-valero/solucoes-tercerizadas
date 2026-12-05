@@ -1,0 +1,165 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "3154",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "itens": [
+      {
+        "codigo_rastreio": "RCUHP8EUZMKW",
+        "nota_fiscal": "958040",
+        "pedido_cliente": "PED-340955",
+        "destinatario": {
+          "nome": "Drogaria Casa Grande Ltda.",
+          "cidade": "Piracicaba",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Joinville",
+          "uf": "SC"
+        },
+        "peso_kg": 9.74,
+        "volumes": 25,
+        "valor_mercadoria": 16021.15,
+        "valor_frete": 488.43,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-08",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T19:04:11-03:00",
+        "atualizado_em": "2026-12-04T19:27:04-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Joinville/SC",
+          "ocorrido_em": "2026-12-04T19:27:04-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCY7NKZ1ANDH",
+        "nota_fiscal": "866799",
+        "pedido_cliente": "PED-778691",
+        "destinatario": {
+          "nome": "Supermercado Machado Ltda.",
+          "cidade": "Brasília",
+          "uf": "DF"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 508.82,
+        "volumes": 4,
+        "valor_mercadoria": 38219.93,
+        "valor_frete": 1553.65,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T17:59:05-03:00",
+        "atualizado_em": "2026-12-04T18:21:19-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T18:21:19-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCF080J54I5N",
+        "nota_fiscal": "721052",
+        "pedido_cliente": "PED-787125",
+        "destinatario": {
+          "nome": "Comercial Ribeiro Ltda.",
+          "cidade": "Rio de Janeiro",
+          "uf": "RJ"
+        },
+        "origem": {
+          "cidade": "Campinas",
+          "uf": "SP"
+        },
+        "peso_kg": 278.6,
+        "volumes": 7,
+        "valor_mercadoria": 55359.61,
+        "valor_frete": 1883.67,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-07",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T16:45:59-03:00",
+        "atualizado_em": "2026-12-04T17:06:06-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Campinas/SP",
+          "ocorrido_em": "2026-12-04T17:06:06-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RCOZYQW9793B",
+        "nota_fiscal": "189113",
+        "pedido_cliente": "PED-631240",
+        "destinatario": {
+          "nome": "Casa da Luz Ltda.",
+          "cidade": "Anápolis",
+          "uf": "GO"
+        },
+        "origem": {
+          "cidade": "Contagem",
+          "uf": "MG"
+        },
+        "peso_kg": 213.96,
+        "volumes": 13,
+        "valor_mercadoria": 59627.4,
+        "valor_frete": 1959.99,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-11",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T16:24:36-03:00",
+        "atualizado_em": "2026-12-04T16:46:21-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Contagem/MG",
+          "ocorrido_em": "2026-12-04T16:46:21-03:00"
+        }
+      },
+      {
+        "codigo_rastreio": "RC71RJ8XD6GF",
+        "nota_fiscal": "708157",
+        "pedido_cliente": "PED-405045",
+        "destinatario": {
+          "nome": "Casa Martins Ltda.",
+          "cidade": "Bauru",
+          "uf": "SP"
+        },
+        "origem": {
+          "cidade": "Belo Horizonte",
+          "uf": "MG"
+        },
+        "peso_kg": 266.77,
+        "volumes": 2,
+        "valor_mercadoria": 56322.64,
+        "valor_frete": 1903.1,
+        "status": "cancelada",
+        "previsao_entrega": "2026-12-11",
+        "entregue_em": null,
+        "criado_em": "2026-12-04T16:22:28-03:00",
+        "atualizado_em": "2026-12-04T16:43:50-03:00",
+        "ultima_ocorrencia": {
+          "tipo": "cancelamento",
+          "descricao": "Entrega cancelada a pedido do embarcador",
+          "local": "Unidade Belo Horizonte/MG",
+          "ocorrido_em": "2026-12-04T16:43:50-03:00"
+        }
+      }
+    ],
+    "pagina": 1,
+    "por_pagina": 5,
+    "total": 78,
+    "total_paginas": 16
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "status": 404,
+  "headers": {
+    "Content-Length": "63",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "erro": "nao_encontrado",
+    "mensagem": "Entrega não encontrada."
+  }
+}

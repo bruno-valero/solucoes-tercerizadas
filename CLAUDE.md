@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project status
+
+Stack: TypeScript everywhere (Node 24, pnpm workspace, Zod 4), so one set of Zod schemas types the collector, API, UI and fake portal. Planned layout: `packages/contratos` (exists), `apps/coletor`, `apps/api`, `apps/web`, `apps/portal-falso`. Node runs `.ts` files directly (native type stripping), so imports use `.ts` extensions and only erasable TS syntax is allowed (no enums or namespaces).
+
+```bash
+pnpm install
+pnpm typecheck              # tsc --noEmit in every package
+pnpm verificar-amostras     # validates every amostras-api/*.json against the Zod schemas
+```
+
+`packages/contratos/src/portal.ts` holds the schemas for the portal API. Its header comment explains the tolerance policy: unknown fields are stripped rather than rejected, enum-like fields accept unknown values, and existing field formats (dates, numbers) are strict. When a new sample is captured, add its file-name pattern to `scripts/verificar-amostras.ts`.
+
+- `desafio.md`: faithful Markdown transcription of the challenge manual (`RotaCerta _ Portal do Embarcador.pdf`), the source of truth for requirements. Read the Markdown, not the PDF; it is much cheaper.
+- `bundle/`: offline copy of the portal's front-end (React SPA, `portal-web/3.4.1`): HTML, JS, CSS, fonts. Serve with `cd bundle && python3 -m http.server 8080`; API calls then hit localhost, never the real portal. Analyze the JS here instead of requesting the portal.
+- `amostras-api/`: real API responses (status, headers, body) captured from the portal, with tokens and the submission link redacted as `<REDIGIDO>`.
+
+## What is being built
+
+A **local** application that integrates with the RotaCerta Logística shipper portal (`https://rotacerta.solucoesterceirizadas.com.br`). It has three parts:
+
+1. **Collector**: authenticates to the portal, does a full initial load of the company's deliveries ("entregas"), then keeps them up to date incrementally, without downloading everything again on each cycle.
+2. **Database**: the app's own store of deliveries.
+3. **Web UI**: a delivery list with a status filter and pagination (search by tracking code, invoice or recipient is a bonus), plus a detail view that includes the full occurrence history. The UI must match the portal and reflect changes in near real time.
+
+The portal has **no public API and no documentation**. Working out how it works (auth, session expiry, where the data comes from, pagination, filters, especially any filter that returns only what changed, and how it reacts to bursts of requests) is part of the challenge. It is done by watching browser devtools network traffic. Write these findings into the README.
+
+## Data to store, per delivery
+
+- Tracking code (e.g. `RC4K9P2M7XBR`): the **unique key used for deduplication**
+- Invoice number and customer order number
+- Recipient: name, city, UF (state)
+- Origin: the RotaCerta unit that dispatched it (city, UF)
+- Cargo: weight, volumes, goods value, freight value
+- Status: current status, expected delivery date, and the delivered date if delivered
+- Portal timestamps: when the delivery was registered and when it was last updated, as the portal reports them
+- Occurrence history: every event, with its type, description, location and date/time
+
+## Data invariants (correctness requirements)
+
+- Store **all** of the company's deliveries: ones that existed before the first sync, new ones, and finished ones (delivered, returned, cancelled).
+- Each delivery appears **exactly once**, in the **most recent state** the portal reports. Use upserts keyed on the tracking code.
+- The occurrence history must be **complete**, from registration to the latest event, with no gaps and no duplicate events.
+- Store status values **exactly as the portal sends them**. Translating them into friendlier labels happens only in the UI.
+- Store only the company's delivery data. Do not persist sessions, logs or dashboard indicators (punctuality, map, charts); those are derived from deliveries.
+- The portal may evolve. **New or unknown fields must not break the app**: parse tolerantly and do not fail on extra fields.
+
+## Portal integration rules
+
+The evaluators watch the app's behavior against the portal during the week, and this is graded.
+
+- The portal may rate-limit, be slow, be unstable or go down. The collector must cope without crashing or losing data: retry with backoff, and resume safely.
+- Be a good client. Request only what is needed. If the portal says to wait (e.g. a 429 or a `Retry-After` header), wait.
+- Handle session expiry by re-authenticating and keeping the session alive.
+- Do not probe or exploit vulnerabilities. The goal is integration, not intrusion.
+- Credentials must never be in code. Use environment variables and commit a `.env.example`.
+
+## Delivery requirements
+
+- The app must start **from scratch with few commands**, preferably with Docker Compose, against an empty database.
+- The README must cover: architecture and technical decisions with the reasons for them; **how the portal's workings were discovered**; how the solution handles session, rate limits, failures, deduplication and updates; and what was left out and what would come next.
+- The collector's logs must be clearly visible (terminal or UI). The live demo shows the initial load, then shows the app staying in sync while the evaluators trigger unannounced failure scenarios on the portal.
+- The app does not need to run all week; it only has to work when it is started.
+
+## Context
+
+- The evaluators' own stack is Python/FastAPI, React/TypeScript and PostgreSQL, but any stack is allowed.
+- The candidate must defend the solution in their own words, including how AI was used and how its mistakes were caught. When making non-obvious design decisions, state the reasoning so it can be explained later. A well-documented partial solution is valued over an unexplained complete one.

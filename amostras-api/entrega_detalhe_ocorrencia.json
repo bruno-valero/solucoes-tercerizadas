@@ -1,0 +1,67 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "1244",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "codigo_rastreio": "RCA7X3UAOJ2R",
+    "nota_fiscal": "530316",
+    "pedido_cliente": "PED-797861",
+    "destinatario": {
+      "nome": "Casa Fernandes Ltda.",
+      "cidade": "Blumenau",
+      "uf": "SC"
+    },
+    "origem": {
+      "cidade": "Campinas",
+      "uf": "SP"
+    },
+    "peso_kg": 16.33,
+    "volumes": 1,
+    "valor_mercadoria": 51607.81,
+    "valor_frete": 1561.3,
+    "status": "ocorrencia",
+    "previsao_entrega": "2026-12-09",
+    "entregue_em": null,
+    "criado_em": "2026-12-04T18:37:45-03:00",
+    "atualizado_em": "2026-12-04T19:40:12-03:00",
+    "ultima_ocorrencia": {
+      "tipo": "atraso_transferencia",
+      "descricao": "Atraso na transferência entre unidades",
+      "local": "Blumenau/SC",
+      "ocorrido_em": "2026-12-04T19:40:12-03:00"
+    },
+    "ocorrencias": [
+      {
+        "tipo": "entrega_registrada",
+        "descricao": "Entrega registrada no sistema da transportadora",
+        "local": "Unidade Campinas/SP",
+        "ocorrido_em": "2026-12-04T18:37:45-03:00"
+      },
+      {
+        "tipo": "coleta_realizada",
+        "descricao": "Coleta realizada no remetente",
+        "local": "Unidade Campinas/SP",
+        "ocorrido_em": "2026-12-04T18:58:23-03:00"
+      },
+      {
+        "tipo": "saida_filial",
+        "descricao": "Objeto em transferência para a unidade de destino",
+        "local": "Unidade Campinas/SP",
+        "ocorrido_em": "2026-12-04T19:19:26-03:00"
+      },
+      {
+        "tipo": "atraso_transferencia",
+        "descricao": "Atraso na transferência entre unidades",
+        "local": "Blumenau/SC",
+        "ocorrido_em": "2026-12-04T19:40:12-03:00"
+      }
+    ]
+  }
+}

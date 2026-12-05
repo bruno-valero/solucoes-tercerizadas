@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "server": "nginx",
+    "content-length": "275"
+  },
+  "corpo": {
+    "nome_empresa": "Importadora Freitas Ltda.",
+    "login": "bruno.nunes",
+    "liberado": true,
+    "fim_em": "2026-12-08T07:00:00-03:00",
+    "envio_link": "<REDIGIDO>",
+    "encerrado": false,
+    "prazo_envio_em": "2026-12-08T11:00:00-03:00",
+    "perfil": "respondido"
+  }
+}

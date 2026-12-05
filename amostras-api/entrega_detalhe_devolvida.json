@@ -1,0 +1,73 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Length": "1379",
+    "Content-Type": "application/json",
+    "Server": "nginx",
+    "X-Ratelimit-Limit": "20",
+    "X-Ratelimit-Remaining": "19",
+    "X-Ratelimit-Reset": "3",
+    "Connection": "close"
+  },
+  "corpo": {
+    "codigo_rastreio": "RCS70HLUDXL8",
+    "nota_fiscal": "187134",
+    "pedido_cliente": "PED-840341",
+    "destinatario": {
+      "nome": "Mercado Sá Ltda.",
+      "cidade": "Rio de Janeiro",
+      "uf": "RJ"
+    },
+    "origem": {
+      "cidade": "Goiânia",
+      "uf": "GO"
+    },
+    "peso_kg": 166.41,
+    "volumes": 14,
+    "valor_mercadoria": 41642.57,
+    "valor_frete": 1382.41,
+    "status": "devolvida",
+    "previsao_entrega": "2026-12-09",
+    "entregue_em": null,
+    "criado_em": "2026-12-04T17:55:17-03:00",
+    "atualizado_em": "2026-12-04T19:22:28-03:00",
+    "ultima_ocorrencia": {
+      "tipo": "devolucao",
+      "descricao": "Objeto devolvido ao remetente",
+      "local": "Unidade Goiânia/GO",
+      "ocorrido_em": "2026-12-04T19:22:28-03:00"
+    },
+    "ocorrencias": [
+      {
+        "tipo": "entrega_registrada",
+        "descricao": "Entrega registrada no sistema da transportadora",
+        "local": "Unidade Goiânia/GO",
+        "ocorrido_em": "2026-12-04T17:55:17-03:00"
+      },
+      {
+        "tipo": "coleta_realizada",
+        "descricao": "Coleta realizada no remetente",
+        "local": "Unidade Goiânia/GO",
+        "ocorrido_em": "2026-12-04T18:19:14-03:00"
+      },
+      {
+        "tipo": "saida_filial",
+        "descricao": "Objeto em transferência para a unidade de destino",
+        "local": "Unidade Goiânia/GO",
+        "ocorrido_em": "2026-12-04T18:40:42-03:00"
+      },
+      {
+        "tipo": "atraso_transferencia",
+        "descricao": "Atraso na transferência entre unidades",
+        "local": "Rio de Janeiro/RJ",
+        "ocorrido_em": "2026-12-04T19:01:13-03:00"
+      },
+      {
+        "tipo": "devolucao",
+        "descricao": "Objeto devolvido ao remetente",
+        "local": "Unidade Goiânia/GO",
+        "ocorrido_em": "2026-12-04T19:22:28-03:00"
+      }
+    ]
+  }
+}
