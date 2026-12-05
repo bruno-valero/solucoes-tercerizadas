@@ -1,4 +1,4 @@
-/** O tempo passa: entregas novas, avanço pela máquina de estados, invariantes de docs/modelo.md e determinismo. */
+/** O tempo passa: entregas novas, avanço pela máquina de estados, invariantes de docs/modelo/invariantes.md e determinismo. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { criarPortalFalso } from "../src/index.ts";

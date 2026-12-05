@@ -80,7 +80,7 @@ export async function subir(opcoes: OpcoesPortalFalso = {}): Promise<Cliente> {
   };
 }
 
-/** Quebra das invariantes de docs/modelo.md (I1, I3 a I7) para uma entrega no formato do detalhe. */
+/** Quebra das invariantes de docs/modelo/invariantes.md (I1, I3 a I7) para uma entrega no formato do detalhe. */
 export function violacoes(e: any): string[] {
   const v: string[] = [];
   const oc: any[] = e.ocorrencias;

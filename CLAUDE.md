@@ -4,12 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Stack: TypeScript everywhere (Node 24, pnpm workspace, Zod 4), so one set of Zod schemas types the collector, API, UI and fake portal. Planned layout: `packages/contratos` (exists), `apps/coletor`, `apps/api`, `apps/web`, `apps/portal-falso`. Node runs `.ts` files directly (native type stripping), so imports use `.ts` extensions and only erasable TS syntax is allowed (no enums or namespaces).
+Stack: TypeScript everywhere (Node 24, pnpm workspace, Zod 4), so one set of Zod schemas types the collector, API, UI and fake portal. Layout: `packages/contratos` (Zod schemas, reconciliation hash), `packages/banco` (SQL migrations, migrator, connection), `apps/portal-falso` (simulator with injectable failures), `apps/coletor`, `apps/api`, `apps/web` (skeletons). Node runs `.ts` files directly (native type stripping), so imports use `.ts` extensions and only erasable TS syntax is allowed (no enums or namespaces).
 
 ```bash
 pnpm install
 pnpm typecheck              # tsc --noEmit in every package
 pnpm verificar-amostras     # validates every amostras-api/*.json against the Zod schemas
+make testar                 # typecheck + samples + all node:test suites
+node --test "apps/portal-falso/test/**/*.test.ts"   # one package's tests
+make ajuda                  # Docker targets (local, dev, falso, zerar...)
 ```
 
 `packages/contratos/src/portal.ts` holds the schemas for the portal API. Its header comment explains the tolerance policy: unknown fields are stripped rather than rejected, enum-like fields accept unknown values, and existing field formats (dates, numbers) are strict. When a new sample is captured, add its file-name pattern to `scripts/verificar-amostras.ts`.
@@ -24,8 +27,9 @@ pnpm verificar-amostras     # validates every amostras-api/*.json against the Zo
 - **Recording rules.** Keep track of decisions and findings and record them in batches at a natural pause, as one consolidated entry (no scattered or repeated notes):
   - the user's own decisions and proposals go into `docs/jornada.md` **without asking**;
   - Claude's decisions and findings: list them and **ask** before recording them in `docs/jornada.md`;
-  - consolidating anything into `docs/plano.md` always requires **asking**.
-- `docs/plano.md` holds the consolidated plan (knowledge about the portal, decisions with their reasons, ordered steps by dependency, never by calendar day). `docs/plans/` may hold step-specific plans if a step needs one.
+  - consolidating anything into `docs/plano/` always requires **asking**.
+- `docs/plano/` holds the consolidated plan, one file per subject (portal knowledge, architecture, sync, data, interface, steps by dependency, never by calendar day). `docs/modelo/` holds the formal model, including `incertezas.md` (the uncertainty register and its decision rule). Each folder's `README.md` is an index with "read when": open the index, then only the file you need. `docs/plans/` may hold step-specific plans if a step needs one.
+- Sync vs domain: the collector only checks sync-fidelity invariants (group S in `docs/modelo/invariantes.md`); business judgments (odd values, odd status transitions) belong to a domain layer, not to sync.
 - Agents: never use the Fable model unless the user orders it; choose model and effort proportional to the task.
 
 ## What is being built

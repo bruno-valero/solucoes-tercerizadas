@@ -1,0 +1,35 @@
+# O que se sabe do portal
+
+Fatos **validados** ou **observados** em respostas reais. As evidências estão em [`amostras-api/`](../../amostras-api/README.md); o relatório do lote de validação, com o que deu errado no caminho, em [`amostras-api/validacao/README.md`](../../amostras-api/validacao/README.md). O que ainda não se sabe está no [registro de incertezas](../modelo/incertezas.md).
+
+- **API:** JSON em `/api/_/...`. **O cabeçalho `X-RC-Client: portal-web/3.4.1` é obrigatório:** com outro valor, até o login responde `400 cliente_nao_suportado` (validado).
+- **Sessão:**
+  - `POST /auth/sessao` devolve um JWT (~3–4 min) e o cookie HttpOnly `rc_rt` (8 h, `Path=/api/_/auth`).
+  - `POST /auth/renovar` usa o cookie e **funciona com o token já expirado** (observado). **A cada renovação o cookie é trocado e o anterior é invalidado** (`401 sessao_invalida`; validado).
+  - Token vencido em rota autenticada devolve 401 `token_expirado`.
+  - **O login tem limite próprio** (`limite_excedido`; inferido do bundle).
+  - **Um segundo login não derruba a sessão anterior** (validado): o navegador aberto na demo não expulsa o coletor.
+- **Dados:**
+  - `GET /v2/entregas`, paginado por offset (`pagina`, `por_pagina`).
+  - **`por_pagina` é recortado em silêncio para 50** (validado): valem os valores devolvidos na resposta, não os pedidos.
+  - Filtros: `status`, `uf_destino`, `busca`, `atualizado_desde`.
+  - **`atualizado_desde` é inclusivo** e aceita ISO com fuso, sem fuso (lido como −03:00), UTC (`Z`) e só até os minutos (validado).
+  - `ordenar` aceita `-criado_em`, `-atualizado_em` e `atualizado_em`. As **duas ordens decrescentes foram confirmadas** (validado).
+  - A lista traz todos os campos escalares e a `ultima_ocorrencia`. O histórico completo só vem no detalhe (`GET /v2/entregas/{codigo}`; código inexistente → 404 `nao_encontrado`).
+- **Conta** (inferido do bundle; a amostra real só mostrou a conta liberada):
+  - `GET /conta/estado` com `liberado=false` → ambiente em preparação; com `encerrado=true` → acesso terminou.
+  - O login pode falhar com `acesso_expirado` ou `conta_nao_ativada`.
+  - `envio_link` é segredo: nunca em log.
+- **Painel:** `GET /v2/painel/resumo` traz contagens por status e criadas por dia. Serve de auditor (I10) e de termômetro de crescimento.
+- **Limite e falhas:**
+  - Cabeçalhos `X-RateLimit-*` nas rotas `/v2`. **O valor mudou durante a semana:** 20 por janela com reset de 3–5 s às 19:30; **40 com reset de 2 s** às 21:20 (observado). O limite é sempre lido dos cabeçalhos, nunca fixado no código.
+  - 429 → "Muitas consultas em sequência" (texto do bundle; nunca recebido).
+  - 503 em HTML = manutenção (inferido do bundle).
+  - **500 `erro_interno` intermitente** (observado): duas falhas seguidas, e a mesma consulta funcionou 90 s depois.
+- **Volume:** ver [`../modelo/carga.md`](../modelo/carga.md).
+
+## Bom cliente
+
+- Nunca provocar 429, enumerar códigos de rastreio, usar `por_pagina` extremo ou testar rotas que o front-end não usa (ex.: `/v1`). Isso parece exploração, e a equipe observa o tráfego.
+- Toda requisição passa pelo limitador (ver [`sincronizacao.md`](sincronizacao.md)).
+- `X-RC-Client: portal-web/3.4.1` (obrigatório) e **`User-Agent` próprio** (`rotacerta-sync/x`), com a decisão explicada no README: a identificação honesta fica no `User-Agent`, que o portal não verifica.

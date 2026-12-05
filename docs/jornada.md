@@ -206,4 +206,66 @@ O candidato propôs revisar o plano com agentes "de olhos frescos", sem o contex
   - com empates instáveis houve saltos em 3 de 5 sementes. Por isso a autoverificação e a reconciliação não são opcionais.
 - **Ponto de controle 1 fechado.** Próximo passo: a etapa 6, o núcleo do coletor, que abre com o teste de integração do banco e as guardas de partida.
 - **Erro da IA, notado por ela mesma ao explicar o fluxo ao candidato:** ela tinha dito, e escrito no schema, no plano e nesta entrada, que um frete negativo seria "marcado como formato inesperado pela validação". É falso: o schema exige só um número, e −10 é um número. A marca vale para quebra de **formato** (tipo errado, data fora do padrão), não para um valor estranho num formato válido. Os três textos foram corrigidos.
-- **Decisão do candidato: julgar se um dado faz sentido é da camada de domínio, não da sincronização.** A IA sugeriu tratar valores negativos como anomalia, com alerta. O candidato recusou: a sincronização é **infraestrutura** e o banco é literalmente a cópia do portal, então ela grava o que o portal manda. Decidir o que é "errado" (frete negativo etc.) é **regra de negócio**, que cabe a uma camada de domínio com a sua própria análise.
+
+## 17. Sincronização × domínio, registro de incertezas e reorganização da documentação
+
+Quatro ideias do candidato, cada uma com a conclusão e o motivo.
+
+1. **Anomalias pertencem ao domínio, não à sincronização.**
+   - **Contexto:** a IA sugeriu alertar sobre valores negativos.
+   - **Ideia:** o candidato recusou. A sincronização é **infraestrutura**: o banco é a cópia do portal e grava o que o portal manda. Decidir o que é "errado" (frete negativo, transição estranha) é **regra de negócio**, de uma camada de domínio.
+   - **Conclusão:** a IA concordou e levou a ideia adiante. As invariantes foram divididas em dois grupos (`docs/modelo/invariantes.md`):
+     - **sincronização (S):** "a nossa cópia está igual ao portal?" (I1–I4, I7, I8, I10, I11). Viram verificações no coletor;
+     - **domínio (D):** "o que o portal mandou faz sentido?" (I5, I6, I9, a máquina de estados, valores estranhos). O coletor não as usa nem alerta sobre elas. Ficam como conhecimento do negócio e, se houver tempo, viram uma análise separada que só lê o banco.
+   - **Por quê:** misturar julgamento de negócio na cópia a tornaria menos fiel. Além disso, o coletor fica mais simples, e a separação é defensável com o vocabulário de DDD (infraestrutura × domínio).
+2. **O que não foi observado é tratado de forma explícita?**
+   - **Pergunta do candidato:** há pendências e hipóteses no modelo. Elas foram marcadas para depois? São irrelevantes? Existe uma regra de decisão?
+   - **Resposta honesta da IA:** cada hipótese tinha a sua defesa, caso a caso, e o plano tinha uma lista curta de pendências. Mas **não havia registro consolidado nem regra explícita**, e por isso um "PENDENTE" ficou desatualizado no código sem ninguém notar.
+   - **Conclusão:** foi criado o **registro de incertezas** (`docs/modelo/incertezas.md`), com 15 itens e a origem, o impacto, a regra e o estado de cada um. A regra de decisão tem cinco passos:
+     1. se a sincronização não depende da hipótese, registrar a defesa;
+     2. se depende, construir uma defesa para os dois casos e testá-la no falso;
+     3. se a defesa tem um parâmetro, medi-lo na etapa 8;
+     4. se só dá para confirmar provocando o portal, não confirmar e documentar;
+     5. se não afeta nenhum requisito, descartar.
+
+     As etapas 6 e 8 passaram a apontar para o registro.
+   - **Por quê:** a pergunta "e se a hipótese for falsa?" passa a ter resposta escrita para cada item, o que é exatamente o que a equipe pode testar ao vivo.
+3. **Auditoria de toda a documentação** (menos a jornada), em busca de redundâncias e contradições.
+   - **Origem:** o candidato percebeu que uma observação dele tinha revelado uma incoerência (o exemplo do frete) e pediu a varredura.
+   - **Conclusão:** a IA encontrou cerca de 20 problemas.
+     - **Contradições:**
+       - a margem do incremental seria calibrada "na etapa 7", mas o atraso de visibilidade só pode ser medido no portal real, na etapa 8;
+       - "a máquina de estados gera alertas" (plano, modelo e um comentário do schema) contra a decisão do item 1;
+       - "reconciliação por hash" aparecia como extra, embora fosse a etapa 9 e a função já existisse.
+     - **Fatos desatualizados:**
+       - o README dizia "20 requisições por janela" (hoje são 40) e "`modelo.md` (próxima etapa)", e não mencionava o lote de validação;
+       - o plano dizia "~23 requisições até agora";
+       - o plano deixava para depois a "política com o navegador" e o uso de `atualizado_desde`, ambos já validados;
+       - o `CLAUDE.md` descrevia como "planejados" pacotes que já existem.
+     - **Inferências apresentadas como fatos:** o limite de login e os estados da conta vêm do bundle, não de uma resposta real.
+     - **Redundâncias:**
+       - os fatos das amostras e o princípio de paginação estavam ao mesmo tempo no plano e no modelo;
+       - "o que já foi feito" repetia o estado das etapas;
+       - a seção de documentação listava episódios da jornada já registrados.
+
+     Tudo foi corrigido, e cada informação ficou num lugar só, com links entre os arquivos.
+   - **Por quê:** num documento lido por pessoas e por agentes, uma informação repetida acaba divergindo, e o agente não tem como saber qual das versões vale.
+4. **Dividir os documentos longos em pastas.**
+   - **Ideia do candidato:** cada arquivo que tende a crescer vira uma pasta com o mesmo nome, e o conteúdo é dividido em partes coerentes. Assim, um agente lê só o que precisa, em vez do arquivo inteiro.
+   - **Análise da IA, com base nas diretrizes publicadas:**
+     - **Anthropic, boas práticas de skills:** dividir ao se aproximar de 500 linhas; índice no topo de arquivos com mais de 100 linhas; organizar por assunto "para não carregar contexto irrelevante"; referências a um nível de profundidade do índice, porque um agente pode ler só o começo de arquivos citados indiretamente.
+     - **Anthropic, engenharia de contexto:** o contexto é um recurso finito, e a precisão cai à medida que ele cresce ("context rot").
+     - **OpenAI, "harness engineering":** um arquivo de instruções gigante "falha de formas previsíveis". O arquivo principal deve ser um índice curto, e o conhecimento deve ficar numa pasta `docs/` estruturada.
+   - **Conclusão:** dividir o plano e o modelo, mas não a jornada nem o `desafio.md`.
+     - **O plano** (264 linhas, ~28 KB) misturava conteúdos com ciclos de vida diferentes: fatos estáveis do portal, decisões que crescem e o estado das etapas, que muda sempre. Os próximos agentes precisam de fatias diferentes: o do coletor usa sincronização e dados; o da interface usa interface e dados.
+     - **O modelo** ia crescer com o registro de incertezas, que muda a cada medição.
+     - **A jornada** é cronológica e só recebe acréscimos; agentes raramente precisam dela.
+     - **O `desafio.md`** é a transcrição fiel do manual.
+
+     **Resultado:**
+     - `docs/plano/` com 7 arquivos (índice, `etapas`, `portal`, `arquitetura`, `sincronizacao`, `dados`, `interface`);
+     - `docs/modelo/` com 7 arquivos (índice, `estados`, `rotas`, `invariantes`, `paginacao`, `carga`, `incertezas`);
+     - todos com menos de 70 linhas, cada pasta com um `README.md` de índice e "leia quando", e referências a um nível;
+     - o `CLAUDE.md` orienta abrir o índice e depois só o arquivo necessário.
+   - **Por quê:** menos contexto por leitura e um lugar óbvio para cada informação nova. O custo é ter mais arquivos e links, conferidos por script (0 quebrados).
+

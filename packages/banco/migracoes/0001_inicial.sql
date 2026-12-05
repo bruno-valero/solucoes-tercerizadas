@@ -1,5 +1,5 @@
 -- 0001: schema inicial. Contrato entre o coletor (escreve) e a API (lê).
--- Decisões de origem: docs/plano.md ("Sincronização", "Dados e validação") e docs/modelo.md.
+-- Decisões de origem: docs/plano/sincronizacao.md, docs/plano/dados.md e docs/modelo/.
 -- Revisado nas duas rodadas do ponto de controle 1 (Haiku × Sonnet × Opus).
 --
 -- CHECKs só valem para o que o NOSSO código escreve (contadores, offsets, coerência entre
@@ -192,7 +192,7 @@ CREATE TABLE estado_coletor (
 INSERT INTO estado_coletor (id) VALUES (1);
 
 -- ---------------------------------------------------------------------------
--- Saúde por rota do portal (feedback gradual; ver grafo de dependência em docs/modelo.md).
+-- Saúde por rota do portal (feedback gradual; ver grafo de dependência em docs/modelo/rotas.md).
 -- ---------------------------------------------------------------------------
 CREATE TABLE saude_rotas (
   rota                 text PRIMARY KEY
@@ -210,8 +210,10 @@ CREATE TABLE saude_rotas (
 INSERT INTO saude_rotas (rota) VALUES ('login'), ('renovar'), ('conta'), ('lista'), ('detalhe'), ('painel');
 
 -- ---------------------------------------------------------------------------
--- Alertas: anomalias detectadas pelas invariantes (transição desconhecida, regressão de
--- atualizado_em, histórico encolhido, formato inesperado, divergência de contagem...).
+-- Alertas: problemas de fidelidade da cópia, pelas invariantes de sincronização (regressão de
+-- atualizado_em, histórico encolhido ou truncado, formato inesperado, divergência de contagem...).
+-- Regras de negócio (transição de status estranha, valor negativo) não geram alerta aqui:
+-- são da camada de domínio (docs/modelo/invariantes.md).
 -- Deduplicados por chave enquanto abertos: a recorrência só incrementa a contagem.
 -- Não é log: só o que a interface precisa mostrar ao usuário.
 -- ---------------------------------------------------------------------------

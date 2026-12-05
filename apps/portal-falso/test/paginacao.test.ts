@@ -1,5 +1,5 @@
 /**
- * O princípio de paginação de docs/modelo.md (seção 5), provado contra o portal falso:
+ * O princípio de paginação de docs/modelo/paginacao.md, provado contra o portal falso:
  *
  *   Paginar por offset em ordem DECRESCENTE de um campo que só cresce.
  *

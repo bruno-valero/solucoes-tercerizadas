@@ -1,11 +1,11 @@
 /**
  * Modelo interno da simulação: a entrega com o seu plano de ocorrências, e a máquina de
- * estados de `docs/modelo.md` (seção 1). O status é sempre função do tipo da última ocorrência.
+ * estados de `docs/modelo/estados.md`. O status é sempre função do tipo da última ocorrência.
  */
 import type { StatusConhecido } from "@rotacerta/contratos";
 import { formatarDataHora, interpretarDataHora } from "./datas.ts";
 
-/** Tipo da última ocorrência → status (docs/modelo.md, seção 1). */
+/** Tipo da última ocorrência → status (docs/modelo/estados.md). */
 export const STATUS_POR_TIPO: Record<string, StatusConhecido> = {
   entrega_registrada: "aguardando_coleta",
   coleta_realizada: "coletada",
@@ -109,7 +109,7 @@ export interface OpcoesOcorrencia {
 
 /**
  * Acrescenta uma ocorrência e atualiza status, `entregue_em` e `atualizado_em`.
- * Por padrão mantém I3 a I7 de docs/modelo.md; as falhas de dados passam opções para quebrá-las.
+ * Por padrão mantém I3 a I7 de docs/modelo/invariantes.md; as falhas de dados passam opções para quebrá-las.
  */
 export function aplicarOcorrencia(
   r: Registro,
