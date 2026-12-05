@@ -16,7 +16,7 @@ import {
   STATUS_CONHECIDOS,
   TIPOS_OCORRENCIA_CONHECIDOS,
 } from "@rotacerta/contratos";
-import { subir } from "./ajuda.ts";
+import { subir } from "../apoio/ajuda.ts";
 
 const AMOSTRAS = join(import.meta.dirname, "../../../amostras-api");
 const amostra = (nome: string) => JSON.parse(readFileSync(join(AMOSTRAS, nome), "utf8")).corpo;

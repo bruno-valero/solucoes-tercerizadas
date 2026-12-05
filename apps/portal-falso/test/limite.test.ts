@@ -1,7 +1,7 @@
 /** Limite de requisições das rotas /v2: cabeçalhos X-RateLimit-* e 429. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { subir } from "./ajuda.ts";
+import { subir } from "../apoio/ajuda.ts";
 
 describe("limite de requisições", async () => {
   const c = await subir({ limiteRequisicoes: { max: 5, janelaMs: 2000 } });

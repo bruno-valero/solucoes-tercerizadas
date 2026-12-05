@@ -165,7 +165,7 @@ export class Simulacao {
       if (f.desdeMs !== undefined && r.atualizadoMs < f.desdeMs) continue;
       if (
         busca &&
-        !normalizar(`${r.codigo_rastreio}\n${r.nota_fiscal}\n${r.destinatario.nome}`).includes(busca)
+        !normalizar(`${r.codigo_rastreio}\n${r.nota_fiscal}\n${r.pedido_cliente}\n${r.destinatario.nome}`).includes(busca)
       ) {
         continue;
       }

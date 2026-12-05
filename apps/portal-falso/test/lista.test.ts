@@ -1,7 +1,7 @@
 /** Lista de entregas: paginação, recorte de por_pagina, ordenações, filtros e `atualizado_desde`. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { subir } from "./ajuda.ts";
+import { subir } from "../apoio/ajuda.ts";
 
 const c = await subir({ totalGeradas: 600 });
 const { token } = await c.entrar();
@@ -97,12 +97,14 @@ describe("filtros", () => {
     assert.equal((await lista("?status=nao_existe")).corpo.total, 0);
   });
 
-  it("busca por código, nota fiscal e destinatário (sem diferenciar caixa e acentos)", async () => {
+  it("busca por código, nota fiscal, pedido e destinatário (sem diferenciar caixa e acentos)", async () => {
     const e = todas().find((x) => /[ãáéíóúçâê]/i.test(x.destinatario.nome)) ?? todas()[0];
     const porCodigo = await lista(`?busca=${e.codigo_rastreio.toLowerCase()}`);
     assert.deepEqual(porCodigo.corpo.itens.map((i: any) => i.codigo_rastreio), [e.codigo_rastreio]);
     const porNota = await lista(`?busca=${e.nota_fiscal}&por_pagina=50`);
     assert.ok(porNota.corpo.itens.some((i: any) => i.codigo_rastreio === e.codigo_rastreio));
+    const porPedido = await lista(`?busca=${e.pedido_cliente}&por_pagina=50`);
+    assert.ok(porPedido.corpo.itens.some((i: any) => i.codigo_rastreio === e.codigo_rastreio), "a tela anuncia busca por pedido");
     const semAcento = e.destinatario.nome.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
     const porNome = await lista(`?busca=${encodeURIComponent(semAcento)}&por_pagina=50`);
     assert.ok(porNome.corpo.itens.some((i: any) => i.codigo_rastreio === e.codigo_rastreio));

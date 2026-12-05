@@ -1,7 +1,7 @@
 /** Cabeçalho de cliente, login, renovação com rotação de cookie, expiração do token e limite de login. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { subir } from "./ajuda.ts";
+import { subir } from "../apoio/ajuda.ts";
 
 const CLIENTE_RECUSADO = { erro: "cliente_nao_suportado", mensagem: "Cliente não suportado." };
 
