@@ -100,6 +100,8 @@ describe("reconciliação: varredura sob falhas e concorrência", { skip: PULAR 
           assert.equal(r.completa, true);
           assert.equal(r.candidatas, 0);
           assert.deepEqual(await ausentes(amb), []);
+          // Os empates causaram saltos de fato (sem eles o teste passaria por acidente).
+          assert.ok(amb.log.linhas.some((l) => /passada complementar/.test(l)), "houve passada complementar (fase A ou varredura)");
         },
         { portal: { empates: "instavel", semente } },
       );
@@ -111,13 +113,29 @@ describe("reconciliação: varredura sob falhas e concorrência", { skip: PULAR 
       const removida = amb.portal.controle.entregas()[40]!.codigo_rastreio as string;
       amb.portal.controle.dados.removerEntrega({ codigo: removida });
       const id = await noMeioDaVarredura(amb, 20);
-      // Página inteira falhando (as 4 tentativas do cliente): o laço faz backoff e relê o mesmo offset.
-      amb.portal.controle.falhas.ativar("erro_500", { alvo: "lista", probabilidade: 1, requisicoes: 6 });
+      // Toda requisição da lista falha por 1,5 s: o incremental e as páginas da varredura (cada página
+      // esgota as tentativas do cliente e sobe para o backoff do laço). Durante a falha, o offset da
+      // varredura não anda; depois, a mesma página é relida.
+      amb.portal.controle.falhas.ativar("erro_500", { alvo: "lista", probabilidade: 1, duracaoMs: 1_500 });
+      await new Promise((ok) => setTimeout(ok, 300)); // a página que já estava em voo termina
+      const offsets = new Set<number>();
+      const fim = Date.now() + 1_000;
+      while (Date.now() < fim) {
+        const e = await estadoVarredura(amb);
+        assert.equal(e.varredura_etapa, "lendo");
+        offsets.add(e.varredura_offset ?? -1);
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+      assert.equal(offsets.size, 1, `offset parado durante a falha: ${[...offsets].join(", ")}`);
+      const falhas = amb.log.linhas.filter((l) => /\[coletor\] lista: .*o ciclo tenta de novo/.test(l)).length;
+      assert.ok(falhas >= 2, `páginas e ciclos falharam e voltaram ao laço (${falhas})`);
       amb.portal.controle.falhas.ativar("servico_indisponivel_503", { alvo: ["lista", "detalhe"], probabilidade: 0.16, duracaoMs: 4_000 });
-      await esperarAte(() => amb.log.linhas.some((l) => /\[coletor\] lista: .*o ciclo tenta de novo/.test(l)), 15_000, "página falhou");
       const r = await esperarVarredura(amb, primeira, 60_000);
       assert.equal(r.varredura, id, "a mesma varredura, sem recomeçar");
       assert.equal(r.completa, true);
+      const [{ varredura_passadas_complementares: passadas }] = await amb.banco.sql<{ varredura_passadas_complementares: number }[]>`
+        select varredura_passadas_complementares from estado_coletor`;
+      assert.equal(passadas, 0, "nenhuma página pulada: a autoverificação passou de primeira");
       assert.deepEqual(await ausentes(amb), [removida]);
       await esperarFilaVazia(amb);
       assert.deepEqual(await divergencias(amb), []);
@@ -166,7 +184,7 @@ describe("reconciliação: descarte", { skip: PULAR }, () => {
     const amb = await criarAmbiente({ totalGeradas: 150 });
     // ~22 páginas a 30 req/s: a leitura passa de 300 ms.
     const coletor = comReconciliacao(VARREDURA_LENTA, { reconciliacaoMaxMs: 300 });
-    const c = rodarColetor(amb, coletor);
+    let c = rodarColetor(amb, coletor);
     try {
       await esperarAte(() => amb.log.linhas.some((l) => /varredura \d+ descartada: .* sem concluir/.test(l)), 30_000, "descarte");
       const e = await estadoVarredura(amb);
@@ -175,6 +193,37 @@ describe("reconciliação: descarte", { skip: PULAR }, () => {
       assert.deepEqual(await ausentes(amb), []);
       await new Promise((r) => setTimeout(r, 500));
       assert.equal(amb.log.linhas.filter((l) => /varredura \d+ começando/.test(l)).length, 1, "não recomeça logo");
+      // O descarte é persistido: depois de um reinício a próxima continua esperando o intervalo.
+      const [d] = await amb.banco.sql<{ varredura_descartada_em: Date | null }[]>`select varredura_descartada_em from estado_coletor`;
+      assert.ok(d!.varredura_descartada_em);
+      await c.parar();
+      const linha = amb.log.linhas.length;
+      c = rodarColetor(amb, coletor);
+      await esperarAte(() => amb.log.linhas.slice(linha).some((l) => /modo operando/.test(l)), 10_000, "reiniciado");
+      await new Promise((r) => setTimeout(r, 1_000));
+      assert.ok(!amb.log.linhas.slice(linha).some((l) => /varredura \d+ começando/.test(l)), "não recomeça depois do reinício");
+    } finally {
+      try { await c.parar(); } finally { await amb.fechar(); }
+    }
+  });
+
+  it("reinício na etapa 'painel' de uma varredura completa: o resumo continua completa = true", async () => {
+    const amb = await criarAmbiente({ totalGeradas: 150 });
+    const coletor = comReconciliacao();
+    let c = rodarColetor(amb, coletor);
+    try {
+      await esperarConvergencia(amb);
+      const primeira = (await esperarVarredura(amb, 0)).varredura;
+      await c.parar();
+      // Estado de uma varredura parada logo antes da conferência com o painel.
+      await amb.banco.sql`update estado_coletor set varredura_id = varredura_id + 1, varredura_iniciada_em = now(),
+        varredura_etapa = 'painel', varredura_completa = true`;
+      const linha = amb.log.linhas.length;
+      c = rodarColetor(amb, coletor);
+      const r = await esperarVarredura(amb, primeira);
+      assert.equal(r.varredura, primeira + 1);
+      assert.equal(r.completa, true);
+      assert.ok(amb.log.linhas.slice(linha).some((l) => l.includes(`retomando a varredura ${primeira + 1} (etapa painel)`)));
     } finally {
       try { await c.parar(); } finally { await amb.fechar(); }
     }

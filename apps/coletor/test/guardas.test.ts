@@ -19,6 +19,16 @@ describe("configuração", () => {
     assert.equal(lerConfig({ RC_LOGIN: " demo ", RC_SENHA: " s3nha " }).senha, "s3nha");
   });
 
+  it("RECONCILIACAO_INTERVALO_S: padrão 900 s; vazio, 0 ou inválido → padrão; repouso dobra", () => {
+    assert.equal(lerConfig({}).reconciliacaoIntervaloMs, 900_000);
+    assert.equal(lerConfig({ RECONCILIACAO_INTERVALO_S: "" }).reconciliacaoIntervaloMs, 900_000);
+    assert.equal(lerConfig({ RECONCILIACAO_INTERVALO_S: "0" }).reconciliacaoIntervaloMs, 900_000);
+    assert.equal(lerConfig({ RECONCILIACAO_INTERVALO_S: "abc" }).reconciliacaoIntervaloMs, 900_000);
+    assert.equal(lerConfig({ RECONCILIACAO_INTERVALO_S: "60" }).reconciliacaoIntervaloMs, 60_000);
+    assert.equal(lerConfig({ MODO_COLETOR: "repouso" }).reconciliacaoIntervaloMs, 1_800_000);
+    assert.equal(lerConfig({ MODO_COLETOR: "repouso", RECONCILIACAO_INTERVALO_S: "60" }).reconciliacaoIntervaloMs, 120_000);
+  });
+
   it("URL normalizada; inválida vira null", () => {
     assert.equal(normalizarUrl("https://Exemplo.com.br/"), "https://exemplo.com.br");
     assert.equal(normalizarUrl("http://127.0.0.1:4011"), "http://127.0.0.1:4011");

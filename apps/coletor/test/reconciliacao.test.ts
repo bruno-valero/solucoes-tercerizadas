@@ -5,6 +5,8 @@
  * Critério I11 (base = portal) ao fim de cada cenário, com as ausentes marcadas.
  */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { compararContagens, descreverDivergencia, mesmaDivergencia } from "../src/contagem.ts";
 import { ErroPortal } from "../src/erros.ts";
@@ -12,6 +14,7 @@ import {
   alertaAberto,
   ausentes,
   comReconciliacao,
+  configDe,
   criarAmbiente,
   divergencias,
   esperarAte,
@@ -174,9 +177,14 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
       amb.portal.controle.falhas.ativar("rota_inexistente", { alvo: "detalhe" });
       await pedirVarredura(amb);
       await esperarAte(async () => (await estadoVarredura(amb)).varredura_etapa === "candidatas", 15_000, "etapa candidatas");
-      const antes = amb.portal.controle.estado().requisicoes.detalhe ?? 0;
-      await esperarAte(() => (amb.portal.controle.estado().requisicoes.detalhe ?? 0) > antes, 15_000, "detalhe da candidata tentado");
+      // O detalhe DA CANDIDATA foi tentado e falhou: o item foi adiado (proxima_tentativa_em no futuro).
+      await esperarAte(async () => {
+        const [f] = await amb.banco.sql<{ adiado: boolean }[]>`
+          select proxima_tentativa_em > now() as adiado from fila_detalhes where codigo_rastreio = ${alvo}`;
+        return f?.adiado === true;
+      }, 15_000, "detalhe da candidata tentado");
       assert.deepEqual(await ausentes(amb), [], "rota inexistente não prova ausência");
+      assert.equal((await estadoVarredura(amb)).varredura_etapa, "candidatas", "a varredura espera a candidata");
       amb.portal.controle.falhas.desligar("rota_inexistente");
       await esperarVarredura(amb, primeira);
       assert.deepEqual(await ausentes(amb), [alvo]);
@@ -257,11 +265,126 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
         select painel_por_status, contagem_divergente_ciclos from estado_coletor`;
       assert.equal(e!.contagem_divergente_ciclos, 2);
       assert.equal(e!.painel_por_status.entregue, (amb.portal.controle.estado().porStatus.entregue ?? 0) + 1);
-      amb.portal.controle.falhas.desligar("painel_divergente");
+      // A divergência muda: o alerta aberto (que descrevia a anterior) é resolvido; ciclos volta a 1.
+      amb.portal.controle.falhas.ativar("painel_divergente", { status: "entregue", delta: 2 });
       await pedirVarredura(amb);
       const r3 = await esperarVarredura(amb, r2.varredura);
-      assert.equal(r3.painel_confere, true);
+      assert.equal(r3.painel_confere, false);
+      assert.equal(await alertaAberto(amb, "contagem_divergente"), false, "divergência nova: alerta anterior resolvido");
+      assert.ok(amb.log.linhas.some((l) => /a divergência mudou: alerta anterior resolvido/.test(l)));
+      const [e3] = await amb.banco.sql<{ contagem_divergente_ciclos: number }[]>`select contagem_divergente_ciclos from estado_coletor`;
+      assert.equal(e3!.contagem_divergente_ciclos, 1);
+      amb.portal.controle.falhas.desligar("painel_divergente");
+      await pedirVarredura(amb);
+      const r4 = await esperarVarredura(amb, r3.varredura);
+      assert.equal(r4.painel_confere, true);
       assert.equal(await alertaAberto(amb, "contagem_divergente"), false);
     });
   });
+
+  it("painel com falha persistente: uma tentativa só; a varredura conclui com painel_confere = null", async () => {
+    await cenario(async (amb, primeira) => {
+      amb.portal.controle.falhas.ativar("erro_500", { alvo: "painel", probabilidade: 1 });
+      const antes = amb.portal.controle.estado().requisicoes.painel ?? 0;
+      await pedirVarredura(amb);
+      const r = await esperarVarredura(amb, primeira);
+      assert.equal(r.painel_confere, null);
+      assert.ok(amb.log.linhas.some((l) => /painel não lido .*; a varredura conclui sem a conferência/.test(l)));
+      await new Promise((ok) => setTimeout(ok, 1_000)); // vários ciclos do incremental depois
+      const pedidos = (amb.portal.controle.estado().requisicoes.painel ?? 0) - antes;
+      assert.ok(pedidos >= 1 && pedidos <= 4, `uma chamada (com as retentativas do cliente): ${pedidos} requisições`);
+      assert.equal((await estadoVarredura(amb)).varredura_etapa, null);
+    });
+  });
+
+  it("detalhe sempre pendente esgota (em vez de repetir a cada 5 s) e não bloqueia a reconciliação", async () => {
+    await cenario(
+      async (amb, primeira) => {
+        const alvo = amb.portal.controle.entregas().find(ehFinal)!.codigo_rastreio as string;
+        // O guardado fica 1 h à frente do portal: o detalhe nunca confirma (regressão não confirmada).
+        await amb.banco.sql`update entregas set atualizado_em = atualizado_em + interval '1 hour' where codigo_rastreio = ${alvo}`;
+        await amb.banco.sql`insert into fila_detalhes (codigo_rastreio, prioridade, motivo) values (${alvo}, 2, 'carga')`;
+        await esperarAte(() => amb.log.linhas.some((l) => l.includes(`${alvo}: o detalhe continua sem confirmar a lista`)), 15_000, "esgotado");
+        const [f] = await amb.banco.sql<{ estado: string; tentativas: number }[]>`select estado, tentativas from fila_detalhes where codigo_rastreio = ${alvo}`;
+        assert.deepEqual({ ...f }, { estado: "esgotada", tentativas: 6 });
+        // Com o item esgotado, a carga (fila 2–3) não segura mais a reconciliação.
+        await pedirVarredura(amb);
+        await esperarVarredura(amb, primeira);
+      },
+      { coletor: comReconciliacao(RAPIDO, { pendenteMs: 50 }) },
+    );
+  });
+
+  it("404 em HTML no detalhe da candidata (proxy): falha comum, não marca ausente; o 404 da aplicação depois marca", async () => {
+    let html404 = "";
+    const amb = await criarAmbiente({ totalGeradas: 150 });
+    const proxy = await proxyPara(amb.portal.url, (caminho) => (html404 && caminho.endsWith(`/v2/entregas/${html404}`) ? "<html><body>404 Not Found</body></html>" : null));
+    const c = rodarColetor(amb, { ...comReconciliacao(), config: configDe(amb.portal, { portalUrl: proxy.url }) });
+    try {
+      await esperarConvergencia(amb);
+      const primeira = (await esperarVarredura(amb, 0)).varredura;
+      await esperarFilaVazia(amb);
+      const alvo = amb.portal.controle.entregas().find(ehFinal)!.codigo_rastreio as string;
+      amb.portal.controle.dados.removerEntrega({ codigo: alvo });
+      html404 = alvo;
+      await pedirVarredura(amb);
+      const r = await esperarVarredura(amb, primeira);
+      const [f] = await amb.banco.sql<{ estado: string; ultimo_erro: string }[]>`select estado, ultimo_erro from fila_detalhes where codigo_rastreio = ${alvo}`;
+      assert.equal(f!.estado, "esgotada", "404 em HTML conta como falha do item");
+      assert.match(f!.ultimo_erro, /404/);
+      assert.equal(r.candidatas, 1);
+      assert.equal(r.ausentes_marcadas, 0);
+      assert.deepEqual(await ausentes(amb), []);
+      html404 = "";
+      await pedirVarredura(amb);
+      await esperarVarredura(amb, r.varredura);
+      assert.deepEqual(await ausentes(amb), [alvo], "a candidata reabre a esgotada e o 404 da aplicação marca");
+    } finally {
+      try { await c.parar(); } finally { try { await proxy.fechar(); } finally { await amb.fechar(); } }
+    }
+  });
 });
+
+/**
+ * Proxy HTTP mínimo para o portal falso: repassa tudo, exceto quando `html404(caminho)` devolve um
+ * corpo; aí responde 404 em HTML (o que um proxy ou balanceador poderia mandar).
+ */
+async function proxyPara(alvo: string, html404: (caminho: string) => string | null): Promise<{ url: string; fechar(): Promise<void> }> {
+  const servidor = createServer((req, res) => {
+    const partes: Buffer[] = [];
+    req.on("data", (b: Buffer) => partes.push(b));
+    req.on("end", async () => {
+      const html = html404(req.url ?? "");
+      if (html) {
+        res.writeHead(404, { "Content-Type": "text/html" });
+        res.end(html);
+        return;
+      }
+      try {
+        const cabecalhos = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string" && k !== "host" && k !== "content-length") cabecalhos.set(k, v);
+        const corpo = partes.length > 0 ? Buffer.concat(partes) : undefined;
+        const r = await fetch(alvo + (req.url ?? ""), { method: req.method, headers: cabecalhos, body: corpo });
+        const saida: Record<string, string | string[]> = {};
+        r.headers.forEach((v, k) => {
+          if (!["content-length", "content-encoding", "transfer-encoding", "connection", "set-cookie"].includes(k)) saida[k] = v;
+        });
+        const cookies = r.headers.getSetCookie();
+        if (cookies.length > 0) saida["set-cookie"] = cookies;
+        res.writeHead(r.status, saida);
+        res.end(Buffer.from(await r.arrayBuffer()));
+      } catch {
+        res.destroy();
+      }
+    });
+  });
+  await new Promise<void>((ok) => servidor.listen(0, "127.0.0.1", () => ok()));
+  const porta = (servidor.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${porta}`,
+    fechar: () => new Promise<void>((ok) => {
+      servidor.close(() => ok());
+      servidor.closeAllConnections();
+    }),
+  };
+}

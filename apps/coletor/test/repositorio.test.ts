@@ -261,9 +261,13 @@ describe("ordem do histórico: sempre cronológica, sem alerta (decisão do cand
     assert.deepEqual(r.alertas, []);
     assert.deepEqual(await guardado(codigo), [R, A, B], "seq = posição cronológica; bruto preservado");
     assert.equal(await reordenados(), antes + 1);
-    // Recebido de novo igual: nada muda.
+    assert.equal(r.reordenado, true);
+    // Recebido de novo igual (ainda invertido): nada muda, e não conta nem loga de novo.
     const r2 = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [B, A, R] });
     assert.equal(r2.mudouHistorico, false);
+    assert.equal(r2.ordemRecebida, "invertida");
+    assert.equal(r2.reordenado, false);
+    assert.equal(await reordenados(), antes + 1, "releitura sem mudança não conta");
     assert.deepEqual(await abertos(codigo), []);
   });
 

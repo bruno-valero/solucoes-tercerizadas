@@ -69,6 +69,8 @@ export interface OpcoesSincronizador {
   reconciliacaoMs?: number | null;
   /** Varredura que passa disto sem concluir é descartada. Padrão 30 min. */
   reconciliacaoMaxMs?: number;
+  /** Primeira espera de um detalhe que volta pendente (dobra a cada vez até esgotar). Padrão 5 s. */
+  pendenteMs?: number;
   /** Detector de mudança técnica: sinal de contrato e "normal" das rotas de dados. */
   vigia?: VigiaPortal;
   antesDeGravar?: () => Promise<void>;
@@ -156,8 +158,6 @@ export class Sincronizador {
   #complementares = 0;
   #vaziaAvisada = 0;
   #v: EstadoVarredura = novaVarredura();
-  /** Descarte (30 min sem concluir): a próxima espera o intervalo a partir daqui (só em memória). */
-  #descartadaEmMs = 0;
 
   constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => void, opcoes: OpcoesSincronizador = {}) {
     this.#sql = sql;
@@ -178,6 +178,7 @@ export class Sincronizador {
       ociosoMaxMs: opcoes.ociosoMaxMs ?? 2_000,
       maxComplementares: opcoes.maxComplementares ?? 3,
       reconciliacaoMaxMs: opcoes.reconciliacaoMaxMs ?? 1_800_000,
+      pendenteMs: opcoes.pendenteMs ?? 5_000,
     };
     this.#reconciliacaoMs = opcoes.reconciliacaoMs === undefined ? 900_000 : opcoes.reconciliacaoMs;
     this.#porPagina = this.#o.porPagina;
@@ -208,10 +209,11 @@ export class Sincronizador {
         varredura_total_inicial: number | null;
         varredura_passadas_complementares: number;
         varredura_iniciada_em: Date | null;
+        varredura_completa: boolean | null;
       }[]
     >`select fase_a_concluida, fase_a_offset, fase_a_total_inicial, fase_a_iniciada_em, fase_a_complementar, fase_a_passadas_complementares,
         varredura_id, marca_incremental, varredura_etapa, varredura_offset, varredura_total_inicial,
-        varredura_passadas_complementares, varredura_iniciada_em
+        varredura_passadas_complementares, varredura_iniciada_em, varredura_completa
       from estado_coletor where id = 1`;
     if (!l) return;
     this.#v = {
@@ -222,7 +224,7 @@ export class Sincronizador {
       totalInicial: l.varredura_total_inicial,
       passadas: l.varredura_passadas_complementares,
       iniciadaEm: l.varredura_iniciada_em,
-      completa: l.varredura_etapa === "candidatas",
+      completa: l.varredura_completa === true,
     };
     this.#complementares = l.fase_a_passadas_complementares;
     this.#c = {
@@ -518,12 +520,19 @@ export class Sincronizador {
         varreduraId: this.#v.etapa === "candidatas" ? this.#v.id : null,
       });
       if (g.reapareceu) this.#log("reconciliacao", `${codigo} reapareceu no portal (detalhe 200): marca de ausente removida`);
-      if (g.ordemRecebida !== "cronologica" && g.ocorrencias > 0) {
+      if (g.reordenado) {
         this.#log("gravacao", `${codigo}: histórico recebido fora da ordem cronológica (${g.ordemRecebida === "invertida" ? "invertido" : "misturado"}); guardado em ordem`);
       }
       await this.#vigia?.normal("detalhe").catch(() => {});
       if (g.pendente) {
-        await this.#fila.adiar(item, 5_000);
+        // O detalhe ainda não confirma o que a lista anuncia (atraso entre as rotas, regressão não
+        // confirmada). Conta tentativa, com espera curta e crescente (5 s, 10 s, 20 s...): o atraso
+        // passageiro se resolve na primeira; a pendência persistente esgota (~2,5 min) em vez de pedir
+        // o detalhe a cada 5 s para sempre e de segurar a carga (fila 2–3) e a reconciliação.
+        const esgotou = await this.#fila.falhar(item, "histórico pendente: o detalhe não confirma a lista", Math.min(300_000, this.#o.pendenteMs * 2 ** item.tentativas));
+        if (esgotou) {
+          this.#log("detalhes", `${codigo}: o detalhe continua sem confirmar a lista depois de ${item.tentativas + 1} leituras; esgotado (reabre se a entrega mudar ou a interface pedir)`);
+        }
         return 0;
       }
       await this.#fila.concluir(item);
@@ -588,15 +597,16 @@ export class Sincronizador {
    * Nunca enquanto a carga de históricos (fila 2–3) não terminou. Tudo no relógio do banco.
    */
   async #talvezComecarVarredura(): Promise<boolean> {
+    // O intervalo conta do fim da anterior, concluída OU descartada (varredura_descartada_em, 0004):
+    // um descarte não faz outra varredura começar logo, nem depois de um reinício.
     const [l] = await this.#sql<{ pedido: boolean; vencida: boolean; desde_ms: number | null; carga: number }[]>`
       select coalesce(a.reconciliar_pedido_em > coalesce(e.varredura_iniciada_em, '-infinity'), false) as pedido,
-        e.ultima_reconciliacao_em is null or now() >= e.ultima_reconciliacao_em + ${this.#reconciliacaoMs} * interval '1 millisecond' as vencida,
-        extract(epoch from now() - e.ultima_reconciliacao_em) * 1000 as desde_ms,
+        coalesce(now() >= greatest(e.ultima_reconciliacao_em, e.varredura_descartada_em) + ${this.#reconciliacaoMs} * interval '1 millisecond', true) as vencida,
+        extract(epoch from now() - greatest(e.ultima_reconciliacao_em, e.varredura_descartada_em)) * 1000 as desde_ms,
         (select count(*) from fila_detalhes where estado = 'pendente' and prioridade between 2 and 3) as carga
       from estado_coletor e cross join atividade_interface a where e.id = 1 and a.id = 1`;
     if (!l || l.carga > 0) return false;
-    const descartadaRecente = this.#descartadaEmMs > 0 && Date.now() - this.#descartadaEmMs < (this.#reconciliacaoMs as number);
-    if (!l.pedido && (!l.vencida || descartadaRecente)) return false;
+    if (!l.pedido && !l.vencida) return false;
     const motivo = l.pedido
       ? "pedida pela interface"
       : l.desde_ms === null
@@ -605,10 +615,9 @@ export class Sincronizador {
     const [e] = await this.#sql<{ varredura_id: number; varredura_iniciada_em: Date }[]>`
       update estado_coletor set varredura_id = varredura_id + 1, varredura_offset = 0, varredura_iniciada_em = now(),
         varredura_etapa = 'lendo', varredura_total_inicial = null, varredura_passadas_complementares = 0,
-        varredura_teve_erro = false, atualizado_em = now()
+        varredura_completa = null, atualizado_em = now()
       where id = 1 returning varredura_id, varredura_iniciada_em`;
     this.#v = { ...novaVarredura(), etapa: "lendo", id: e!.varredura_id, iniciadaEm: e!.varredura_iniciada_em };
-    this.#descartadaEmMs = 0;
     this.#log("reconciliacao", `varredura ${this.#v.id} começando (${motivo}): lista inteira por -criado_em`);
     return true;
   }
@@ -674,6 +683,7 @@ export class Sincronizador {
   async #fimDaLeitura(completa: boolean): Promise<void> {
     const v = this.#v;
     v.completa = completa;
+    await this.#sql`update estado_coletor set varredura_completa = ${completa}, atualizado_em = now() where id = 1`;
     const naoFinais = await this.#sql<{ codigo_rastreio: string }[]>`
       select codigo_rastreio from entregas
       where not ausente_no_portal and (status is null or status not in ('entregue', 'devolvida', 'cancelada'))`;
@@ -705,6 +715,8 @@ export class Sincronizador {
       } else {
         await this.#sql`update alertas set resolvido_em = now() where chave = 'varredura_suspeita' and resolvido_em is null`;
         if (candidatas.length > 0) {
+          // Aqui SIM reabre `esgotada` (diferente das divergências e das releituras): confirmar a
+          // ausência exige o detalhe. Custo limitado: no máximo 5% da base (trava), uma vez por varredura.
           await this.#fila.enfileirar(candidatas.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "ausencia" })));
           this.#filaTinhaItens = true;
           this.#log("reconciliacao", `varredura ${v.id}: ${candidatas.length} candidata(s) a ausente (não vistas nesta varredura); confirmando pelo detalhe`);
@@ -735,7 +747,16 @@ export class Sincronizador {
    * `contagem_divergente` exige a mesma divergência em 2 varreduras seguidas; igualdade resolve.
    */
   async #conferirPainel(): Promise<void> {
-    const portal = await this.#portal.painelPorStatus(this.#o.prefixoDados);
+    let portal: Record<string, number>;
+    try {
+      portal = await this.#portal.painelPorStatus(this.#o.prefixoDados);
+    } catch (e) {
+      if (!(e instanceof ErroPortal)) throw e;
+      // Uma tentativa só: a varredura conclui sem a conferência (painel_confere = null), em vez de
+      // ficar presa na etapa 'painel' repetindo a rota a cada ciclo do incremental.
+      this.#log("reconciliacao", `painel não lido (${e.message}); a varredura conclui sem a conferência de contagem`);
+      return this.#concluirVarredura(null);
+    }
     await this.#antesDeGravar?.();
     const linhas = await this.#sql<{ status: string | null; n: number }[]>`
       select status, count(*) as n from entregas where not ausente_no_portal group by status`;
@@ -762,7 +783,13 @@ export class Sincronizador {
       await registrarAlerta(this.#sql, "contagem_divergente", "contagem_divergente", { divergencia: div, local, portal, sem_status: semStatus, varreduras: ciclos });
       this.#log("reconciliacao", `contagem diferente do painel pela ${ciclos}ª varredura seguida: ${texto} (nossa × portal)${nulos}; alerta aberto`);
     } else {
-      this.#log("reconciliacao", `contagem diferente do painel: ${texto} (nossa × portal)${nulos}; confere de novo na próxima varredura`);
+      // A divergência mudou: o alerta aberto descrevia outra; resolve (reabre se a nova se repetir).
+      const resolvido = await this.#sql`update alertas set resolvido_em = now() where chave = 'contagem_divergente' and resolvido_em is null`;
+      this.#log(
+        "reconciliacao",
+        `contagem diferente do painel: ${texto} (nossa × portal)${nulos}; confere de novo na próxima varredura` +
+          (resolvido.count > 0 ? " (a divergência mudou: alerta anterior resolvido)" : ""),
+      );
     }
     await this.#concluirVarredura(confere);
   }
@@ -803,9 +830,8 @@ export class Sincronizador {
   /** Mais de 30 min sem concluir: descarta (sem marcar nada); a próxima espera o intervalo. */
   async #descartarVarredura(): Promise<void> {
     const v = this.#v;
-    await this.#sql`update estado_coletor set varredura_etapa = null, atualizado_em = now() where id = 1`;
+    await this.#sql`update estado_coletor set varredura_etapa = null, varredura_descartada_em = now(), atualizado_em = now() where id = 1`;
     v.etapa = null;
-    this.#descartadaEmMs = Date.now();
     this.#log(
       "reconciliacao",
       `varredura ${v.id} descartada: ${duracao(Date.now() - (v.iniciadaEm?.getTime() ?? Date.now()))} sem concluir (portal instável?); ` +

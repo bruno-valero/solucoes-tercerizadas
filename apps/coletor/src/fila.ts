@@ -112,11 +112,14 @@ export class Fila {
     await this.#sql`delete from fila_detalhes where codigo_rastreio = ${item.codigo_rastreio} and versao = ${item.versao}`;
   }
 
-  /** Falha do item: backoff próprio; esgota depois de `maxTentativas`. Devolve `true` se esgotou. */
-  async falhar(item: ItemFila, erro: string): Promise<boolean> {
+  /**
+   * Falha do item: backoff próprio (ou `esperaMs`, se dado); esgota depois de `maxTentativas`.
+   * Devolve `true` se esgotou.
+   */
+  async falhar(item: ItemFila, erro: string, esperaMs?: number): Promise<boolean> {
     const tentativas = item.tentativas + 1;
     const esgotou = tentativas >= this.#maxTentativas;
-    const ms = Math.min(this.#backoffTetoMs, this.#backoffBaseMs * 2 ** (tentativas - 1));
+    const ms = esperaMs ?? Math.min(this.#backoffTetoMs, this.#backoffBaseMs * 2 ** (tentativas - 1));
     const resultado = await this.#sql`
       update fila_detalhes set tentativas = ${tentativas}, ultimo_erro = ${truncar(erro)},
         proxima_tentativa_em = now() + ${ms} * interval '1 millisecond',

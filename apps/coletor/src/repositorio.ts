@@ -378,6 +378,8 @@ export interface ResultadoDetalhe {
   reapareceu: boolean;
   /** Ordem em que o portal mandou o histórico (o guardado é sempre cronológico). */
   ordemRecebida: OrdemRecebida;
+  /** Veio fora da ordem cronológica E o histórico gravado mudou (log e contador só nesse caso). */
+  reordenado: boolean;
 }
 
 /**
@@ -435,7 +437,7 @@ export async function gravarDetalhe(
       provisoria = true;
     } else if (existente.atualizado_em && atualizadoMs < existente.atualizado_em.getTime()) {
       if (regressaoEm?.getTime() !== atualizadoMs) {
-        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu, ordemRecebida };
+        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu, ordemRecebida, reordenado: false };
       }
       // A lista e o detalhe concordam sobre o timestamp regressivo.
       await tx`update entregas set atualizado_em = ${new Date(atualizadoMs)} where codigo_rastreio = ${codigo}`;
@@ -482,7 +484,10 @@ export async function gravarDetalhe(
       alertas.push(chave);
     };
     // Ordem recebida fora da cronológica: só contador (o log fica com quem chama). Nunca alerta.
-    if (ordemRecebida !== "cronologica") {
+    // Conta só quando o histórico gravado mudou (inclui a primeira gravação): uma releitura igual,
+    // ainda fora de ordem, não é novidade.
+    const reordenado = ordemRecebida !== "cronologica" && mudouHistorico;
+    if (reordenado) {
       await tx`update estado_coletor set contadores = contadores || jsonb_build_object('historicos_reordenados',
         coalesce((contadores ->> 'historicos_reordenados')::bigint, 0) + 1) where id = 1`;
     }
@@ -525,7 +530,7 @@ export async function gravarDetalhe(
         historico_pendente = ${pendente},
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${codigo}`;
-    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu, ordemRecebida };
+    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu, ordemRecebida, reordenado };
   });
 }
 
