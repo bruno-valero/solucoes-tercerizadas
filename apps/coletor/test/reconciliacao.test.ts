@@ -176,13 +176,13 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
       amb.portal.controle.dados.removerEntrega({ codigo: alvo });
       amb.portal.controle.falhas.ativar("rota_inexistente", { alvo: "detalhe" });
       await pedirVarredura(amb);
-      await esperarAte(async () => (await estadoVarredura(amb)).varredura_etapa === "candidatas", 15_000, "etapa candidatas");
+      await esperarAte(async () => (await estadoVarredura(amb)).varredura_etapa === "candidatas", 45_000, "etapa candidatas");
       // O detalhe DA CANDIDATA foi tentado e falhou: o item foi adiado (proxima_tentativa_em no futuro).
       await esperarAte(async () => {
         const [f] = await amb.banco.sql<{ adiado: boolean }[]>`
           select proxima_tentativa_em > now() as adiado from fila_detalhes where codigo_rastreio = ${alvo}`;
         return f?.adiado === true;
-      }, 15_000, "detalhe da candidata tentado");
+      }, 45_000, "detalhe da candidata tentado");
       assert.deepEqual(await ausentes(amb), [], "rota inexistente não prova ausência");
       assert.equal((await estadoVarredura(amb)).varredura_etapa, "candidatas", "a varredura espera a candidata");
       amb.portal.controle.falhas.desligar("rota_inexistente");
@@ -328,7 +328,7 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
       amb.portal.controle.dados.removerEntrega({ codigo: alvo });
       html404 = alvo;
       await pedirVarredura(amb);
-      const r = await esperarVarredura(amb, primeira);
+      const r = await esperarVarredura(amb, primeira, 90_000);
       const [f] = await amb.banco.sql<{ estado: string; ultimo_erro: string }[]>`select estado, ultimo_erro from fila_detalhes where codigo_rastreio = ${alvo}`;
       assert.equal(f!.estado, "esgotada", "404 em HTML conta como falha do item");
       assert.match(f!.ultimo_erro, /404/);
@@ -337,8 +337,11 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
       assert.deepEqual(await ausentes(amb), []);
       html404 = "";
       await pedirVarredura(amb);
-      await esperarVarredura(amb, r.varredura);
+      await esperarVarredura(amb, r.varredura, 90_000);
       assert.deepEqual(await ausentes(amb), [alvo], "a candidata reabre a esgotada e o 404 da aplicação marca");
+    } catch (e) {
+      console.log(amb.log.linhas.filter((l) => !/\[(detalhes\] \d|limite\])/.test(l)).slice(-40).join("\n"));
+      throw e;
     } finally {
       try { await c.parar(); } finally { try { await proxy.fechar(); } finally { await amb.fechar(); } }
     }

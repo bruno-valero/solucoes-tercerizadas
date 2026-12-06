@@ -61,7 +61,9 @@ export async function enfileirar(sql: Sql, pedidos: PedidoDetalhe[], { reabrirEs
     insert into fila_detalhes ${sql(linhas)}
     on conflict (codigo_rastreio) do update set
       prioridade = least(fila_detalhes.prioridade, excluded.prioridade),
-      ordem = case when excluded.prioridade < fila_detalhes.prioridade then excluded.ordem else fila_detalhes.ordem end,
+      ordem = case when excluded.prioridade < fila_detalhes.prioridade then excluded.ordem
+        when excluded.prioridade = fila_detalhes.prioridade then least(fila_detalhes.ordem, excluded.ordem)
+        else fila_detalhes.ordem end,
       motivo = case when excluded.prioridade < fila_detalhes.prioridade then excluded.motivo else fila_detalhes.motivo end,
       regressao_atualizado_em = coalesce(excluded.regressao_atualizado_em, fila_detalhes.regressao_atualizado_em),
       versao = fila_detalhes.versao + 1,

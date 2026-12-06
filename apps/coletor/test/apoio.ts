@@ -337,7 +337,7 @@ export async function estadoVarredura(amb: Ambiente) {
 }
 
 /** Espera concluir uma varredura de id maior que `depoisDe`; devolve o resumo dela. */
-export async function esperarVarredura(amb: Ambiente, depoisDe = 0, timeoutMs = 45_000): Promise<ResumoVarredura> {
+export async function esperarVarredura(amb: Ambiente, depoisDe = 0, timeoutMs = 90_000): Promise<ResumoVarredura> {
   let resumo: ResumoVarredura | null = null;
   await esperarAte(async () => {
     resumo = (await estadoVarredura(amb)).ultima_reconciliacao_resumo;

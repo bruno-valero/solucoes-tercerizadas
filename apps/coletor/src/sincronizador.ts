@@ -688,11 +688,6 @@ export class Sincronizador {
       select codigo_rastreio from entregas
       where not ausente_no_portal and (status is null or status not in ('entregue', 'devolvida', 'cancelada'))`;
     v.naoFinais = naoFinais.length;
-    await this.#fila.enfileirar(
-      naoFinais.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "reconciliacao" })),
-      { reabrirEsgotada: false },
-    );
-    if (naoFinais.length > 0) this.#filaTinhaItens = true;
 
     let etapa: EtapaVarredura = "painel";
     if (completa) {
@@ -717,13 +712,21 @@ export class Sincronizador {
         if (candidatas.length > 0) {
           // Aqui SIM reabre `esgotada` (diferente das divergências e das releituras): confirmar a
           // ausência exige o detalhe. Custo limitado: no máximo 5% da base (trava), uma vez por varredura.
-          await this.#fila.enfileirar(candidatas.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "ausencia" })));
+          // `ordem: -1`: as candidatas vão antes das releituras das não finais (mesma prioridade), porque
+          // a varredura espera por elas para seguir ao painel.
+          await this.#fila.enfileirar(candidatas.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, ordem: -1, motivo: "ausencia" })));
           this.#filaTinhaItens = true;
           this.#log("reconciliacao", `varredura ${v.id}: ${candidatas.length} candidata(s) a ausente (não vistas nesta varredura); confirmando pelo detalhe`);
           etapa = "candidatas";
         }
       }
     }
+    // Depois das candidatas: uma não final que também é candidata fica com a ordem dela (-1).
+    await this.#fila.enfileirar(
+      naoFinais.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "reconciliacao" })),
+      { reabrirEsgotada: false },
+    );
+    if (naoFinais.length > 0) this.#filaTinhaItens = true;
     await this.#definirEtapa(etapa);
   }
 
