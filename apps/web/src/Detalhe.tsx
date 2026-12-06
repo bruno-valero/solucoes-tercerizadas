@@ -56,6 +56,17 @@ export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoD
     if (!pendente) desde.current = null;
   }, [pendente]);
 
+  // Ao abrir uma entrega sem pendência, pede uma releitura silenciosa do histórico (uma por
+  // abertura; a API agrupa pedidos repetidos em 10 s e respeita o backoff do portal). É o que
+  // pega uma ocorrência inserida no meio do histórico de uma entrega final: ela não muda a
+  // lista nem o hash, e a reconciliação só relê as não finais. Com pendência, o efeito acima já pede.
+  const releuAoAbrir = useRef(false);
+  useEffect(() => {
+    if (releuAoAbrir.current || !entrega || entrega.ausente_no_portal || pendente) return;
+    releuAoAbrir.current = true;
+    pedirAtualizacao(codigo).catch(() => undefined);
+  }, [entrega, pendente]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const botaoVoltar = (
     <button className="voltar" onClick={() => voltar(caminho)}>
       ‹ Voltar

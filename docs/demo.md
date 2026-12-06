@@ -1,6 +1,6 @@
 # Roteiro da demonstração
 
-Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6): **parte 1** (~20 min) sobe do zero, mostra a carga inicial e a sincronia enquanto a equipe provoca situações **não anunciadas** no portal; **parte 2** (~15 min) é a conversa sobre a solução e o uso da IA. Revisado por Haiku × Sonnet × Opus.
+Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6): **parte 1** (~20 min) sobe do zero, mostra a carga inicial e a sincronia enquanto a equipe provoca situações **não anunciadas** no portal; **parte 2** (~15 min) é a conversa sobre a solução e o uso da IA.
 
 **Sumário:** [Antes da chamada](#antes-da-chamada) · [Parte 1](#parte-1-subir-carregar-e-manter-em-dia) · [Em cinco frases](#o-que-acontece-quando-o-portal-falha-em-cinco-frases) · [Falhas](#falhas-o-que-acontece-e-o-que-mostrar) · [Plano B](#plano-b) · [Parte 2](#parte-2-a-conversa) · [Não fazer](#não-fazer)
 
@@ -9,7 +9,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 - **Ensaio** (etapa 13) **cedo**, longe da hora da demo: clone limpo, `.env` preenchido, `make do-zero` cronometrado contra o portal real. Anotar o tempo da lista e dos históricos (o log `[detalhes]` mostra a estimativa).
 - **Logins:** cada `make zerar` apaga a sessão e gasta um login; o coletor se limita a 5 por hora e o limite real do portal é desconhecido. No máximo um `zerar` por hora, contando os do ensaio.
 - **Sequência de comandos:** a do [README](../README.md#subir-do-zero) (`make env`, preencher o `.env`, `make zerar`, `make local`).
-- **Tela:** o terminal do `make local` já mostra os logs do coletor (`make logs` reabre se fechar). No navegador: a nossa interface (`http://localhost:3000`), a página **Sincronização** dela e o portal real, para comparar lado a lado.
+- **Tela:** o terminal do `make local` já mostra os logs do coletor (`make logs` reabre se fechar). No navegador: a nossa interface (`http://localhost:3000`, ou a `PORTA_API` do `.env`), a página **Sincronização** dela e o portal real, para comparar lado a lado.
 - **Contingência pronta:** `make falso` ensaiado, com a imagem já construída (sem build na hora).
 
 ## Parte 1: subir, carregar e manter em dia
@@ -18,8 +18,8 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 |---|---|---|
 | Subir do zero | `make zerar` e `make local` (~30 s com a imagem em cache; medir o build no ensaio) | "Uma imagem, quatro serviços: banco, migração, API com a interface, e o coletor, o único que fala com o portal" |
 | Login | `[sessao] login nº 1` | "A sessão fica no banco: um reinício não gasta login; o cookie troca a cada renovação e é regravado na hora" |
-| Lista completa | `[carga] página x/y…` e `[carga] autoverificação ok: N entregas distintas vistas ≥ total N` | "Paginação por offset em ordem **decrescente** de `criado_em`: uma entrega nova vai para o topo já lido e gera duplicata, nunca salto. A autoverificação confere o total" |
-| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, a **50% do limite** que o portal anuncia. Leva alguns minutos (o ensaio mede); enquanto isso a interface já mostra todas as entregas" |
+| Lista completa | `[carga] página x/y…` e `[carga] autoverificação ok: N entregas distintas vistas ≥ total N` | "Paginação por offset em ordem **decrescente** de `criado_em`: uma entrega nova vai para o topo já lido e faz no máximo uma releitura (o upsert absorve), nunca um salto. A autoverificação confere o total" |
+| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, a **50% do limite** que o portal anuncia. Leva de minutos a horas, conforme a janela do limite (o ensaio mede); enquanto isso a interface já mostra todas as entregas" |
 | Abrir uma entrega durante a carga | "Buscando histórico…" e o histórico aparece em segundos | "Ao abrir, o histórico dela fura a fila" |
 | Em dia | `[incremental] N mudança(s): CÓDIGO status → status` e o destaque da linha | "A cada ~10 s com a tela aberta (~30 s em repouso) pergunto ao portal só o que mudou, com `atualizado_desde`: normalmente uma página. Nesse regime, nunca mais que ~3 abas do próprio portal, que recarrega a lista a cada 30 s" |
 
@@ -33,12 +33,12 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 
 ## Falhas: o que acontece e o que mostrar
 
-"Visto no real" = o portal real já se comportou assim (05/12); o resto foi testado contra o portal falso.
+"Visto no real" = o portal real já se comportou assim (05 e 06/12); o resto foi testado contra o portal falso.
 
 | Situação | O coletor faz | Log a apontar |
 |---|---|---|
 | **Limite e cota** | | |
-| Limite muda (visto no real: janela de 3 a 13 s) | ajusta o ritmo a 50% do anunciado | `[limite] portal anuncia 40 requisições por ~N s: ritmo ajustado…` |
+| Limite muda (visto no real: janela de 2 a 13 s) | ajusta o ritmo a 50% do anunciado | `[limite] portal anuncia 40 requisições por ~N s: ritmo ajustado…` |
 | Navegador da equipe gastando a mesma cota | pausa até a janela virar | `[limite] restam N de 40 na janela: pausa…` |
 | 429 (nunca visto no real) | espera `Retry-After`, senão `Reset`, senão backoff; pausa tudo | `[http] 429 em …: aguardando N s` |
 | **Indisponibilidade** | | |
@@ -51,13 +51,13 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Sessão derrubada | renova e repete uma vez; cookie invalidado → **um** login | `[sessao] 401 … renovando a sessão e repetindo uma vez`; `renovação recusada (401 sessao_invalida)`; `login nº 2` |
 | Login recusado por limite, ou fora do ar | adia: o limite manda; sem resposta, 60 s dobrando até 15 min. Derrubar a sessão mais de 5 vezes em 1 h leva à espera, de propósito | `[sessao] login recusado por limite…: próximo login só às HH:MM`; `modo espera: login adiado até…` |
 | Conta em preparação, encerrada, `acesso_expirado` ou `conta_nao_ativada` | modo **espera**, consulta a cada ~60 s, nunca sai | `[coletor] modo espera: …`; `[conta] conta liberada de novo: retomando` |
-| Senha trocada (`credenciais_invalidas`) | modo **parado**: não insiste. Corrigir o `.env` e reiniciar o coletor | `[coletor] modo parado: …` |
+| Senha trocada (`credenciais_invalidas`) | modo **parado**: não insiste. Corrigir o `.env` e `docker compose up -d coletor` | `[coletor] modo parado: …` |
 | **Dados e evolução** | | |
 | Entrega nova ou mudança de status, inclusive muitas de uma vez | o incremental pagina até a marca e enfileira os históricos | `[incremental] N mudança(s) (N nova(s)): …; e mais N` |
-| Ocorrência com data retroativa | dentro da margem (5 min): o incremental pega; além dela, a reconciliação (hash da lista e releitura das não finais) | `[reconciliacao] CÓDIGO: campos diferentes na lista (hash); histórico na fila` |
+| Ocorrência com data retroativa | dentro da margem (5 min): o incremental pega; além dela, a reconciliação (hash da lista e releitura das não finais); numa entrega final, abrir a entrega | `[reconciliacao] CÓDIGO: campos diferentes na lista (hash); histórico na fila` |
 | Data no futuro | a marca fica limitada ao relógio do portal | `[incremental] atualizado_em no futuro visto; marca limitada ao relógio do portal` |
 | Campo ou tipo novo (visto no real: `canal_venda` e dois tipos de ocorrência) | grava no bruto sem quebrar nem rebuscar tudo | nenhum: é o comportamento normal |
-| Versão da API ou cliente exigido muda | detecta em 1 a 2 min (3 sinais seguidos, com outra rota saudável) | `[portal] o portal parece ter mudado na rota …`; faixa vermelha; ajustar `PORTAL_PREFIXO_DADOS`/`PORTAL_CLIENTE` e reiniciar o coletor |
+| Versão da API ou cliente exigido muda | detecta em 1 a 2 min (3 sinais seguidos, com outra rota saudável) | `[portal] o portal parece ter mudado na rota …`; faixa vermelha; ajustar `PORTAL_PREFIXO_DADOS`/`PORTAL_CLIENTE` no `.env` e `docker compose up -d coletor` (um `restart` não relê o `.env`) |
 | Descontinuação anunciada (`Deprecation`/`Sunset`) | avisa e segue | `[portal] aviso: o portal anunciou descontinuação…` |
 | Coletor reiniciado | reaproveita a sessão e retoma a carga | `[sessao] sessão salva reaproveitada…`; `[carga] retomando a carga inicial no offset N` |
 | Banco reiniciado | readquire o lock, sem login (aparece um erro barulhento no log, esperado) | `[guarda] o lock do coletor se perdeu…`; `lock readquirido` |
@@ -65,7 +65,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Entrega removida | não vista na varredura completa + 404 do detalhe → marcada ausente (continua na base, com aviso); reaparecendo, a marca some | `[reconciliacao] CÓDIGO ausente no portal (404 do detalhe depois de uma varredura completa)` |
 | Contagem diferente do painel | alerta só se a mesma divergência se repetir em 2 varreduras | `[reconciliacao] contagem diferente do painel pela 2ª varredura seguida: …` |
 
-**Para não esperar os 15 min:** o botão "Reconciliar agora" da página Sincronização começa uma varredura (`[reconciliacao] varredura N começando (pedida pela interface)`); ela leva de 1 a 2 min contra o real.
+**Para não esperar os 15 min:** o botão "Reconciliar agora" da página Sincronização começa uma varredura (`[reconciliacao] varredura N começando (pedida pela interface)`); ela leva de 1 a 2 min contra o real. Durante a carga inicial a reconciliação não começa (espera a fila de históricos da carga esvaziar): remoção e mudança sem ocorrência só aparecem depois.
 
 ## Plano B
 
@@ -91,12 +91,7 @@ Os comandos seguem o cabeçalho de `apps/portal-falso/src/controle.ts`: ensaiar 
 - **Como descobri o portal:** bundle do front-end salvo e lido offline; poucas requisições espaçadas; lote de validação de 18 requisições; sonda de versões (README).
 - **Como usei a IA:** eu decidi o desenho e as regras; a IA planejou, e o plano passou por revisões de três modelos (Haiku × Sonnet × Opus). Agentes construíram cada parte em cópias isoladas, e cada entrega foi revisada pelos três antes de seguir. Tudo está no [diário](jornada.md).
 
-| O que pedi | O que estava errado | Como percebi |
-|---|---|---|
-| Revisão do plano | A IA afirmou "20/20 amostras"; eram 16 entregas (contava repetições) | O Haiku, numa revisão independente, recontou |
-| Desenho da paginação | Ordem crescente com offset pulava entregas | O Opus deu um contraexemplo; daí veio o princípio da ordem decrescente |
-| Instruções do `.env` | A orientação de usar `$$` em senhas quebrava o login no host | O Opus testou com o Node na revisão do ponto de controle |
-| Sonda de versões da API | O script enviou um login com credenciais vazias | O portal respondeu `401 credenciais_invalidas`; o script passou a recusar credenciais vazias |
+Exemplos de erros da IA e como foram percebidos: tabela em [Uso da IA](../README.md#uso-da-ia).
 
 ## Não fazer
 

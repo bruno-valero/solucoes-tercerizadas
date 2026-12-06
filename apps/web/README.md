@@ -32,7 +32,7 @@ O cabeçalho mostra um indicador de atenção em todas as telas quando a atualiz
 | `placeholderData: keepPreviousData` e página, filtro e busca na URL | A lista não pisca nem perde a posição ao atualizar |
 | Linha destacada por 4 s quando o `sincronizado_em` dela muda ou ela entra na página | O avaliador vê a mudança acontecer |
 | Rótulos só aqui (`ROTULO_STATUS`); status desconhecido aparece literal, com selo tracejado | O banco guarda o status como o portal envia |
-| Ao abrir uma entrega com `historico_pendente`, chama `POST .../atualizar` e mostra "buscando histórico…" até o histórico chegar pelo polling. Se o pedido falhar, repete no próximo ciclo, no máximo 3 vezes por abertura | Nenhuma entrega aberta na demo fica com o histórico velho |
+| Ao abrir uma entrega com `historico_pendente`, chama `POST .../atualizar` e mostra "buscando histórico…" até o histórico chegar pelo polling. Se o pedido falhar, repete no próximo ciclo, no máximo 3 vezes por abertura. Sem pendência, faz um pedido silencioso por abertura | Nenhuma entrega aberta na demo fica com o histórico velho, nem a final com uma ocorrência inserida no meio (que não muda a lista nem o hash) |
 | Se o portal falhou para a entrega, a tela diz "nova tentativa às HH:MM:SS (o portal falhou para esta entrega)"; só depois de 30 s sem essa explicação ela cita o modo do coletor | O coletor respeita o backoff do portal; não é culpa dele |
 | Linha destacada por 4 s com um prazo por código (sem timers que cancelam remoções); dados provisórios ao trocar de página não geram destaque | O destaque sempre acaba e a página inteira não pisca |
 | A caixa de busca só se alinha à URL quando a mudança vem de fora | Não engole o espaço final digitado |

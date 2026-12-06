@@ -8,7 +8,7 @@ O portal **não tem API pública nem documentação**: descobrir como ele funcio
 
 ## Subir do zero
 
-Requisitos: Docker com Compose v2 e `make`. Node e pnpm só são necessários para desenvolver.
+Requisitos: Docker com Compose (testado com a versão 5.3; o `up --wait` precisa aceitar o serviço `migrar`, que termina sozinho) e `make`. Node e pnpm só são necessários para desenvolver.
 
 ```bash
 make env          # cria o .env a partir do .env.example (nunca sobrescreve um existente)
@@ -17,9 +17,9 @@ make zerar        # base vazia (apaga também a sessão salva: o próximo iníci
 make local        # build, banco, migrações, API + interface e coletor; segue os logs do coletor
 ```
 
-A interface abre em **http://localhost:3000** assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados. `make do-zero` faz `zerar` + build sem cache + `local` (ensaio cronometrado).
+A interface abre em **http://localhost:3000** (`PORTA_API`) assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados. `make do-zero` faz `zerar` + build sem cache + `local` (ensaio cronometrado).
 
-Sem `make` (por exemplo no Windows): `cp .env.example .env`, preencher, `docker compose down -v`, `docker compose up -d --build --wait` e `docker compose logs -f coletor`.
+Sem `make` (por exemplo no Windows): copiar `.env.example` para `.env` e preenchê-lo, depois `docker compose down -v`, `docker compose up -d --build --wait` e `docker compose logs -f coletor`. Esse caminho não confere as credenciais antes de subir; com elas vazias, o coletor entra em modo parado sem tentar login.
 
 **Contingência:** `make falso` sobe tudo do zero contra o **portal falso** ([`apps/portal-falso`](apps/portal-falso/README.md)), em projeto, base e portas separados (interface em http://localhost:3001; controle de falhas em http://localhost:4010/_controle). As credenciais reais nunca chegam a ele.
 
@@ -27,48 +27,58 @@ Sem `make` (por exemplo no Windows): `cp .env.example .env`, preencher, `docker 
 
 ```
 portal RotaCerta ──HTTP──▶ coletor ──▶ PostgreSQL ◀── API (Fastify) ──▶ interface (React)
-  (só o coletor fala         │            ▲               serve a API e a interface estática
-   com o portal)             └── sessão, fila, estado, alertas
+  (só o coletor fala                   entregas, históricos,   serve a API e a interface estática
+   com o portal)                       sessão, fila, alertas
 ```
 
 | Decisão | Por quê |
 |---|---|
 | **O banco é uma réplica do portal**; a interface só lê do nosso banco | Portal lento ou fora não derruba a interface; ela mostra os últimos dados e diz o que está velho e desde quando |
-| **Um único coletor** (garantido por `pg_advisory_lock`) é o único que fala com o portal | Uma sessão, um ritmo, um orçamento de logins; dois coletores dobrariam o tráfego |
-| **Escalonador serial**: uma requisição por vez, por prioridade (pedido da interface > incremental > históricos > carga > reconciliação) | A ordem de gravação fica determinística, e o ritmo fica fácil de controlar |
+| **Um único coletor** (lock consultivo do Postgres, `pg_try_advisory_lock`) é o único que fala com o portal | Uma sessão, um ritmo, um orçamento de logins; dois coletores dobrariam o tráfego |
+| **Escalonador serial**: uma requisição por vez, por prioridade: pedido da interface > incremental (e os históricos que ele enfileira) > páginas da carga inicial > demais históricos > reconciliação | A ordem de gravação fica determinística, e o ritmo fica fácil de controlar |
 | TypeScript em tudo (Node 24, Zod 4, Fastify, React + TanStack Query) | Os mesmos schemas Zod tipam coletor, API, interface e portal falso |
 | PostgreSQL 17 com **SQL puro** (postgres.js) e migrador próprio com checksum | Upsert condicional, transações e lock ficam explícitos e defensáveis |
 | Docker Compose com **uma imagem**: `migrar` roda uma vez, `api` e `coletor` dependem dele | Poucos comandos e nenhuma corrida de migrações |
 | Portal falso com falhas injetáveis, usado nos testes e como contingência | Testar 429, 503, sessão derrubada, remoção, data retroativa etc. sem tocar no portal real |
 
+**A interface** tem a lista com filtro por status, paginação e busca por código, nota fiscal ou destinatário; o detalhe com o histórico completo; um painel; as ocorrências; e a página **Sincronização** (o estado do coletor). Ela consulta a API a cada 4 s e destaca o que mudou ([`apps/web/README.md`](apps/web/README.md)).
+
 O detalhe e as alternativas descartadas estão em [`docs/plano/arquitetura.md`](docs/plano/arquitetura.md) e [`docs/plano/sincronizacao.md`](docs/plano/sincronizacao.md). As fronteiras de domínio estão em [`docs/dominio.md`](docs/dominio.md).
 
 ## Como o funcionamento do portal foi descoberto
 
-1. **Navegação como usuário e leitura do HTML.** O código-fonte da página é quase vazio (`<div id="root">`): é uma aplicação React, e todo o comportamento está num único bundle JavaScript.
-2. **Análise estática do bundle, sem tráfego.** O bundle foi salvo localmente ([`bundle/`](bundle/)) e lido offline. Ele revelou as rotas de página, as chamadas à API de cada página (parâmetros e frequência), o fluxo de autenticação (JWT curto renovado por cookie), os códigos de erro, os status e seus rótulos, e os filtros, incluindo `atualizado_desde`, que traz só o que mudou.
+1. **Navegação como usuário, com as ferramentas do navegador** (código-fonte com Ctrl+U, aba Rede com F12). O HTML é quase vazio (`<div id="root">`): é uma aplicação React, e todo o comportamento está num único bundle JavaScript.
+2. **Análise estática do bundle, sem tráfego.** O bundle foi salvo ([`bundle/`](bundle/)) e lido offline: rotas de página, chamadas à API de cada página (parâmetros e frequência), autenticação, códigos de erro, status e seus rótulos, e filtros.
 3. **Poucas requisições reais, espaçadas**, só para o que o bundle não revela: tipos de ocorrência, cabeçalhos de limite (`X-RateLimit-*`) e o formato exato das respostas. Ficaram em [`amostras-api/`](amostras-api/), com tokens e links sensíveis redigidos.
 4. **Tipagem e validação.** Schemas Zod de todas as rotas ([`packages/contratos`](packages/contratos/src/portal.ts)), cada campo marcado como *observado* ou *inferido*, validados contra todas as amostras.
-5. **Lote de validação** de 18 requisições somente leitura ([relatório](amostras-api/validacao/README.md)): `X-RC-Client` obrigatório, a renovação troca o cookie, `por_pagina` limitado a 50, `atualizado_desde` inclusivo, ordens decrescentes funcionam, um segundo login não derruba o primeiro, e o limite mudou de 20 para 40 requisições por janela durante a semana.
-6. **Sonda de versões** ([`scripts/sonda-versoes.py`](scripts/sonda-versoes.py)): só a `/v2` existe; `/v1` e `/v3` dão 404 `{"detail":"Not Found"}`.
+5. **Lote de validação** ([relatório](amostras-api/validacao/README.md)): 18 requisições de leitura e 2 logins, para as dúvidas que travavam o desenho do coletor.
+6. **Sonda de versões** ([`scripts/sonda-versoes.py`](scripts/sonda-versoes.py)): duas leituras, uma vez, por decisão do candidato, para estar pronto para uma mudança de versão durante a demo. Só a `/v2` existe; `/v1` e `/v3` dão 404 `{"detail":"Not Found"}`.
 7. **Os dados reais sincronizados** confirmaram o modelo: 2.015 históricos completos, a máquina de estados real ([`docs/modelo/estados.md`](docs/modelo/estados.md)), um campo novo (`canal_venda`), dois tipos de ocorrência desconhecidos e 33 históricos que chegaram em ordem decrescente.
 
-O que ainda não se sabe fica no [registro de incertezas](docs/modelo/incertezas.md). O caminho completo, com os erros, está no [diário](docs/jornada.md).
+| Pergunta do desafio | O que descobrimos |
+|---|---|
+| Sessão: como se identifica e quando expira | Login devolve um JWT de ~3–4 min; ele é renovado por um cookie `rc_rt`, que **troca a cada renovação**. Toda requisição exige o cabeçalho `X-RC-Client: portal-web/3.4.1`. Um segundo login não derruba o primeiro |
+| De onde vêm os dados e como paginam | `/v2/entregas`, paginado por offset (`pagina`, `por_pagina`: máximo 50, recortado em silêncio) e com `total`; o histórico só vem no detalhe (`/v2/entregas/{código}`); `/v2/painel/resumo` traz a contagem por status |
+| Filtros | `status`, `uf_destino`, `busca` e **`atualizado_desde`** (inclusivo), que traz só o que mudou; `ordenar` aceita `-criado_em`, `-atualizado_em` e `atualizado_em` |
+| Muitas requisições seguidas | Cabeçalhos `X-RateLimit-Limit/Remaining/Reset`: 40 requisições por janela (eram 20 na mesma noite de 04/12), com a janela anunciada variando de 2 a 13 s; 500 e 503 intermitentes (16% num período de 05/12) |
+
+O que sabemos do portal, com a origem de cada fato, está em [`docs/plano/portal.md`](docs/plano/portal.md); o que ainda não se sabe, no [registro de incertezas](docs/modelo/incertezas.md); o caminho completo, com os erros, no [diário](docs/jornada.md).
 
 ## Sessão, limites, falhas, deduplicação e atualização
 
-**Sessão.** Login com `RC_LOGIN`/`RC_SENHA`; o JWT dura ~3 min e é renovado antes de vencer pelo cookie `rc_rt`, que troca a cada renovação e é regravado na hora. A sessão fica no banco: reiniciar o coletor não gasta login. Um 401 renova e repete uma vez; só um cookie invalidado leva a um novo login, com orçamento (5 por hora) e espaçamento crescente, para nunca fazer rajada de logins. Conta em preparação, encerrada ou com acesso expirado → **modo espera**, consultando o estado da conta a cada 60 s e retomando sozinho. Senha recusada → **modo parado** (não insiste).
+**Sessão.** Login com `RC_LOGIN`/`RC_SENHA`; o JWT é renovado antes de vencer, e o cookie novo é regravado na hora. A sessão fica no banco: reiniciar o coletor não gasta login. Um 401 renova e repete uma vez; só um cookie invalidado leva a um novo login, com orçamento (5 por hora) e espaçamento crescente, para nunca fazer rajada de logins. Conta em preparação, encerrada ou com acesso expirado → **modo espera**, consultando o estado da conta a cada 60 s e retomando sozinho. Senha recusada → **modo parado** (não insiste).
 
-**Limite de requisições.** O portal anuncia 40 requisições por janela, e a janela observada variou de 2 a 13 s. O coletor lê os cabeçalhos de cada resposta e anda a **50% do anunciado**; com 10% restantes, pausa até a janela virar (o navegador da equipe gasta a mesma cota). Um 429 pausa tudo e espera `Retry-After`, senão `X-RateLimit-Reset`, senão backoff.
+**Limite de requisições.** O coletor lê os cabeçalhos de cada resposta e anda a **50% do anunciado**; com 10% restantes, pausa até a janela virar (o navegador da equipe pode gastar a mesma cota). Um 429 pausa tudo e espera `Retry-After`, senão `X-RateLimit-Reset`, senão backoff. Ele se apresenta como o front-end exige (`X-RC-Client`) e se identifica com honestidade no `User-Agent: rotacerta-sync/0.1`.
 
-**Falhas.** 5xx, `503 servico_indisponivel`, 503 em HTML (manutenção), timeout e JSON truncado: até 4 tentativas com backoff e jitter, e depois o ciclo tenta de novo. No real, 16% de 500/503 num período foram absorvidos sem perda. A saúde de cada rota (ok, lenta, limitada, falhando) vai para o banco e para a interface. O processo nunca sai por causa do portal. Mudança técnica (versão da API, cliente exigido, envelope sem `itens`) é diferenciada de indisponibilidade por sinais estruturais persistentes e vira a faixa "Falha ou mudança técnica no portal"; o ajuste é uma linha no `.env` (`PORTAL_PREFIXO_DADOS`, `PORTAL_CLIENTE`).
+**Falhas.** 5xx, `503 servico_indisponivel`, 503 em HTML (manutenção), timeout e JSON truncado: até 4 tentativas com backoff e jitter, e depois o ciclo tenta de novo. No real, os 16% de 500/503 não derrubaram o coletor, e as reconciliações seguintes não acharam divergência. A saúde de cada rota (ok, lenta, limitada, falhando) vai para o banco e para a interface. O processo nunca sai por causa do portal. Mudança técnica (versão da API, cliente exigido, envelope sem `itens`) é diferenciada de indisponibilidade por sinais estruturais persistentes e vira a faixa "Falha ou mudança técnica no portal". O ajuste é feito no `.env` (`PORTAL_PREFIXO_DADOS`, `PORTAL_CLIENTE`) e aplicado com `docker compose up -d coletor`, que recria só o coletor (um `restart` não relê o `.env`).
 
-**Deduplicação e fidelidade.** O código de rastreio é a chave primária: toda gravação é upsert. O histórico de uma entrega é substituído por inteiro numa transação, sempre **em ordem cronológica** (o coletor ordena; a ordem recebida não é confiável), sem lacunas nem duplicatas. Status e tipos são gravados literalmente; campos desconhecidos não quebram nada (ficam no JSON bruto). A sincronização verifica só invariantes de fidelidade ([`docs/modelo/invariantes.md`](docs/modelo/invariantes.md), grupo S); julgar se um dado faz sentido é de uma camada de domínio.
+**Deduplicação e fidelidade.** O código de rastreio é a chave primária: toda gravação é upsert. Um `atualizado_em` mais antigo que o guardado não sobrescreve, a menos que o detalhe confirme a regressão. O histórico de uma entrega é substituído por inteiro numa transação, sempre **em ordem cronológica** (o coletor ordena; a ordem recebida não é confiável), sem lacunas nem duplicatas. Status e tipos são gravados literalmente; campos desconhecidos não quebram nada (ficam no JSON bruto). A sincronização verifica só invariantes de fidelidade ([`docs/modelo/invariantes.md`](docs/modelo/invariantes.md), grupo S); julgar se um dado faz sentido é de uma camada de domínio.
 
 **Atualização** ([`apps/coletor/README.md`](apps/coletor/README.md)):
-- **Carga inicial:** a lista inteira paginada por `criado_em` **decrescente**. Uma entrega criada durante a carga entra no topo já lido e gera, no pior caso, uma duplicata, nunca um salto. Uma autoverificação compara os códigos vistos com o `total`. Os históricos vêm numa fila com prioridades: abrir uma entrega na interface fura a fila.
-- **Incremental:** `atualizado_desde` = marca − 5 min de margem, ordenado por `atualizado_em` decrescente; normalmente uma página. Roda a cada ~10 s com a interface aberta e ~30 s sem ela. A marca nunca passa do relógio do portal (cabeçalho `Date`).
-- **Reconciliação** (a cada 15 min, ou pelo botão "Reconciliar agora" da página Sincronização): relê a lista inteira e compara o **hash dos campos do contrato**, relê o histórico das entregas não finais, marca como **ausente** a entrega que sumiu do portal (só depois de uma leitura completa e de um 404 do detalhe, com trava contra ausência em massa) e confere a contagem por status com o painel do portal. Pega o que o incremental não vê: correção sem ocorrência nova, ocorrência retroativa e remoção. Validada no real: 2.198 entregas, nenhuma divergência, painel confere.
+- **Carga inicial:** a lista inteira paginada por `criado_em` **decrescente**. Uma entrega criada durante a carga entra no topo já lido e, no pior caso, faz um item ser lido duas vezes (o upsert absorve), nunca pular um. Uma autoverificação compara os códigos vistos com o `total`. Os históricos vêm numa fila com prioridades: abrir uma entrega na interface fura a fila. Com a janela de limite longa, os ~2.200 históricos levam bastante tempo (de minutos a horas, conforme a janela; o ensaio mede); a interface já mostra todas as entregas enquanto isso.
+- **Incremental:** `atualizado_desde` = marca − 5 min de margem (o atraso medido entre a mudança e a gravação foi de ~41 s na mediana), ordenado por `atualizado_em` decrescente; normalmente uma página. Roda a cada ~10 s com a interface aberta e ~30 s sem ela. A marca nunca passa do relógio do portal (cabeçalho `Date`).
+- **Reconciliação** (a cada 15 min depois que a fila de históricos da carga esvazia, ou pelo botão "Reconciliar agora" da página Sincronização): relê a lista inteira e compara o **hash dos campos do contrato**, relê o histórico das entregas não finais, marca como **ausente** a entrega que sumiu do portal (só depois de uma leitura completa e de um 404 do detalhe, com trava contra ausência em massa) e confere a contagem por status com o painel do portal. Pega o que o incremental não vê: correção sem ocorrência nova, ocorrência retroativa e remoção. Validada no real (06/12): 2.198 entregas, nenhuma divergência, painel confere.
+- **Abrir uma entrega** pede uma releitura do histórico dela (uma por abertura, agrupada pela API): é o que pega uma ocorrência inserida no meio do histórico de uma entrega já finalizada, que a reconciliação não relê.
 
 ## O que guardamos além das entregas
 
@@ -81,24 +91,34 @@ Indicadores, mapa e gráficos não são guardados: o painel da nossa interface o
 
 ## Logs
 
-O terminal do `make local` mostra os logs do coletor, uma linha por evento (`data hora [componente] mensagem`), por exemplo `[incremental] 1 mudança(s): RC7XGVNGP7QM coletada → em_transferencia` ou `[reconciliacao] varredura 2 concluída em 1 min 5 s: 2.198 entregas, 0 divergência(s); …; painel confere`. A página **Sincronização** da interface mostra o mesmo estado: modo, carga, fila, saúde por rota, reconciliação e alertas. O roteiro da demo, com a linha de log de cada falha provável, está em [`docs/demo.md`](docs/demo.md).
+O terminal do `make local` mostra os logs do coletor, uma linha por evento (`data hora [componente] mensagem`). Dois exemplos reais de 06/12: `[incremental] 1 mudança(s): RC7XGVNGP7QM coletada → em_transferencia` e `[reconciliacao] varredura 2 concluída em 1 min 5 s: 2.198 entregas, 0 divergência(s); …; painel confere`. A página **Sincronização** da interface mostra o mesmo estado: modo, carga, fila, saúde por rota, reconciliação e alertas. O roteiro da demo, com a linha de log de cada falha provável, está em [`docs/demo.md`](docs/demo.md).
 
 ## Hipóteses não confirmadas
 
 Só confirmáveis provocando o portal, o que não fizemos ([regra 4](docs/modelo/incertezas.md#regra-de-decisão)):
-- **o formato do 429** e a presença de `Retry-After` (inferidos do bundle; nunca vimos um 429, porque nunca passamos de 50% do limite);
+- **o formato do 429** e a presença de `Retry-After`: o bundle só trata o status 429 na tela, e nunca recebemos um (andamos a 50% do limite). A política de espera é a nossa defesa para os dois casos;
 - **o tamanho e a janela do limite de login** (`limite_excedido`): por isso a sessão é persistida e os logins têm orçamento e espaçamento.
 
 Também não observados: o status que o portal dá às entregas paradas em `destinatario_ausente` ou `endereco_nao_localizado` (gravado literalmente quando aparecer), e a duração da carga do zero contra o real com a base atual (medida no ensaio).
 
 ## Uso da IA
 
-O candidato decidiu o desenho e as regras; a IA (Claude, e o Codex no front-end) planejou, implementou e revisou. O plano e cada entrega passaram por revisões independentes de três modelos (Haiku × Sonnet × Opus), e cada parte foi construída por agentes em cópias isoladas do repositório. O [diário](docs/jornada.md) registra o que foi pedido, o que a IA errou e como cada erro foi percebido; um resumo está na [parte 2 do roteiro da demo](docs/demo.md#parte-2-a-conversa).
+O candidato decidiu o desenho e as regras; a IA planejou, implementou e revisou: o Claude no coletor, na API, no portal falso e na documentação, e o Codex na maior parte da interface. O plano e cada entrega passaram por revisões independentes de três modelos (Haiku × Sonnet × Opus), e as partes do Claude foram construídas por agentes em cópias isoladas do repositório. Alguns erros da IA e como foram percebidos:
+
+| O que pedi | O que estava errado | Como percebi |
+|---|---|---|
+| Revisão do plano | A IA afirmou "20/20 amostras"; eram 16 entregas (contava repetições) | O Haiku, numa revisão independente, recontou |
+| Desenho da paginação | Ordem crescente com offset pulava entregas | O Opus deu um contraexemplo; daí veio o princípio da ordem decrescente |
+| Instruções do `.env` | A orientação de usar `$$` em senhas quebrava o login no host | O Opus testou com o Node na revisão do ponto de controle |
+| Sonda de versões da API | O script enviou um login com credenciais vazias | O portal respondeu `401 credenciais_invalidas`; o script passou a recusar credenciais vazias |
+| Limitação da reconciliação | A IA escreveu que abrir uma entrega já buscava o histórico atualizado; só buscava se estivesse pendente | O Opus, na revisão deste README; a interface passou a pedir a releitura a cada abertura |
+
+O [diário](docs/jornada.md) registra o resto: o que foi pedido, o que a IA errou e o que cada revisão encontrou.
 
 ## O que ficou de fora e próximos passos
 
 - **Análise de domínio:** valores estranhos num formato válido (ex.: frete negativo) e transições de status incomuns são gravados como vieram, sem alerta. O próximo passo é uma camada de domínio que só lê o banco ([`docs/modelo/invariantes.md`](docs/modelo/invariantes.md), grupo D).
-- **Ocorrência inserida no meio do histórico de uma entrega já finalizada:** a reconciliação não relê as finais (98% da base), então isso só aparece quando alguém abre a entrega. Nenhum caso em 2.015 históricos reais.
+- **Ocorrência inserida no meio do histórico de uma entrega finalizada que ninguém abre:** a reconciliação não relê as finais (98% da base), então ela só aparece quando a entrega é aberta. Nenhum caso em 2.015 históricos reais.
 - **Tempo real por push:** a interface consulta a API a cada 4 s; SSE ou WebSocket reduziriam o atraso e o tráfego local.
 - **Interface:** responsividade e tema claro não verificados por completo; parte dos componentes ainda fora das camadas `dominio/aplicacao/adaptadores/apresentacao` ([`apps/web/README.md`](apps/web/README.md)). Sem autenticação, porque é local e escuta só em `127.0.0.1`.
 - **Uma conta, uma empresa:** a base recusa misturar portais ou logins diferentes.
@@ -114,10 +134,12 @@ O candidato decidiu o desenho e as regras; a IA (Claude, e o Codex no front-end)
 | [`docs/dominio.md`](docs/dominio.md) | DDD estratégico: subdomínios, contextos e fronteiras |
 | [`docs/demo.md`](docs/demo.md) | Roteiro da demonstração: o que mostrar e dizer para cada falha |
 | [`docs/jornada.md`](docs/jornada.md) | O diário do trabalho e da interação entre o candidato e a IA |
-| [`docs/plans/`](docs/plans/09-reconciliacao.md) | Planos específicos de etapa (reconciliação) |
+| [`docs/plans/09-reconciliacao.md`](docs/plans/09-reconciliacao.md) | Plano específico da etapa 9 (reconciliação) |
 | READMEs de [`coletor`](apps/coletor/README.md), [`api`](apps/api/README.md), [`web`](apps/web/README.md) e [`portal-falso`](apps/portal-falso/README.md) | Como cada parte funciona e como testá-la |
 
 ## Desenvolvimento
+
+Requisitos: Node 24+ e pnpm 10+.
 
 ```
 desafio.md            enunciado          packages/contratos/   schemas Zod e hash da reconciliação
@@ -131,9 +153,9 @@ apps/                 coletor, api, web, portal-falso
 pnpm install
 pnpm typecheck                # tipos em todos os pacotes
 pnpm verificar-amostras       # cada resposta real contra os schemas Zod
-make testar                   # typecheck, amostras e testes (os de banco exigem DATABASE_URL_TESTE)
+make testar                   # typecheck, amostras e testes (sem DATABASE_URL_TESTE, os de banco são pulados)
 make dev                      # só o Postgres no Docker; API, coletor e interface no host, com recarga
 cd bundle && python3 -m http.server 8080   # o front-end original, offline (não fala com o portal real)
 ```
 
-Os testes com banco usam um Postgres descartável ([`apps/coletor/README.md`](apps/coletor/README.md#testes)). O [arquivo de exemplo](.env.example) documenta todas as variáveis.
+Os testes com banco usam um Postgres descartável ([`apps/coletor/README.md`](apps/coletor/README.md#testes)). O [arquivo de exemplo](.env.example) documenta as variáveis de uso comum; as de ajuste fino do coletor estão em [`apps/coletor/src/config.ts`](apps/coletor/src/config.ts).

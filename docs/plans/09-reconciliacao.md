@@ -83,7 +83,7 @@ Exigem algo novo no portal falso: **ocorrência inserida no meio** do histórico
 O candidato aprovou as recomendações:
 1. **Intervalo:** 15 min por padrão contra o real; 30 min em repouso (`MODO_COLETOR=repouso` dobra).
 2. **Reler as não finais a cada varredura:** ligado (~33 requisições; única detecção de ocorrência retroativa no meio de um histórico em movimento).
-3. **Ocorrência retroativa no meio do histórico de uma entrega final:** limitação documentada no README. Nenhum caso em 2.015 históricos; abrir a entrega na interface já busca o histórico atualizado.
+3. **Ocorrência retroativa no meio do histórico de uma entrega final:** limitação documentada no README. Nenhum caso em 2.015 históricos; abrir a entrega na interface já busca o histórico atualizado. *Correção (etapa 12, revisão do README pelo Opus):* a interface só buscava o histórico quando ele estava pendente, o que uma inserção no meio não causa; desde então, abrir uma entrega pede uma releitura (uma por abertura).
 4. **Botão "reconciliar agora"** na página Sincronização: incluído. A API grava um pedido (como o pedido de histórico) e o coletor começa uma varredura no próximo passo, respeitando a prioridade mais baixa. Feito **depois do commit do trabalho do Codex no front-end**, seguindo a arquitetura em camadas da interface.
 
 Cortes já aplicados: sem `varredura_teve_erro` como cancelamento; sem a comparação total × soma do painel; só uma variável de ambiente.
