@@ -603,3 +603,26 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
   - **botão "reconciliar agora"** testado pela API (`POST /api/reconciliar`): a varredura 3 começou "pedida pela interface" e conferiu de novo (2 min 15 s, com 500 e 503 intermitentes no meio);
   - no fim: nenhum alerta aberto, nenhuma entrega ausente ou pendente, fila vazia. O projeto foi parado com `make parar`, que mantém a base e a sessão.
 - **Documentação:** tabela de etapas (8, 9 e 11 concluídas); registro de incertezas com a janela do limite, o atraso de visibilidade, a mudança silenciosa, a retroativa e a latência medidos; I10 nos fatos verificados.
+
+## 32. README final (etapa 12) e ensaio do zero (etapa 13)
+
+- **README** escrito pela IA cobrindo o que o desafio pede: subir do zero, arquitetura com os porquês, como o portal foi descoberto (agora com a tabela das quatro perguntas do desafio), sessão, limites, falhas, deduplicação, atualização, o que guardamos além das entregas, hipóteses não confirmadas, uso da IA e o que ficou de fora.
+- **Revisão (Haiku × Sonnet × Opus).** O Sonnet e o Haiku acharam só ajustes menores: nome do lock, ordem de prioridades, "18 requisições + 2 logins", a origem da hipótese do 429, a janela no roteiro. Dois achados do Haiku eram falsos: os exemplos de log citados vieram de linhas reais de 06/12. O Opus achou três importantes, e houve segunda rodada, aprovada:
+  1. **Erro da IA que afetava uma decisão do candidato.** A limitação aceita na etapa 9 ("ocorrência inserida no meio do histórico de uma entrega final") se apoiava na premissa "abrir a entrega já busca o histórico atualizado", escrita pela IA no plano. Era falsa: a interface só buscava quando o histórico estava pendente, e uma inserção no meio não muda a lista nem o hash. **Decisão da IA:** abrir uma entrega passou a pedir uma releitura silenciosa do histórico (uma por abertura; a API agrupa pedidos em 10 s e respeita o backoff do portal). A premissa passou a valer, e o plano da etapa 9 ganhou uma nota de correção.
+  2. O ajuste de versão no `.env` precisa de `docker compose up -d coletor`: um `restart` não relê o `.env`.
+  3. A seção de descoberta mostrava o método, mas não as respostas, nem as ferramentas do navegador.
+- **Ajuste de log** (nit do Opus): o pedido da interface agora loga "conferido, sem mudança" quando o histórico não mudou, para a demo não sugerir uma mudança a cada clique.
+- **Ensaio do zero** (06/12, de madrugada):
+  - **Isolamento:** o `docker-compose.yml` fixa o nome `rotacerta`, então um `make zerar` num clone apagaria o volume do banco real. A IA rodou o ensaio com `COMPOSE_PROJECT_NAME=rotacerta-ensaio`, depois de confirmar que essa variável tem precedência; o volume real ficou intacto.
+  - **Números:**
+    - subida em 21 s (build sem cache em 13 s, com as imagens base já baixadas);
+    - 1 login;
+    - lista de 2.201 entregas em 1 min;
+    - **2.280 históricos em 83 min** (~0,5 por segundo);
+    - primeira varredura em 2 min 7 s, com o painel conferindo;
+    - 3.268 requisições, 505 delas com 500/503, todas absorvidas;
+    - nenhum alerta.
+  - O ensaio e o clone foram removidos ao fim.
+- **Decisões pendentes, que o candidato vai resolver depois** (registradas também em `docs/plano/etapas.md`):
+  - **Demo e tempo da carga:** os históricos levam ~83 min, e a parte 1 da demo tem ~20 min. Um "subir do zero" ao vivo mostra a lista inteira em 1 min e os históricos ainda chegando; abrir uma entrega busca o histórico dela na hora. Alternativa: subir antes da chamada e mostrar o do-zero só no começo.
+  - **Ritmo dos históricos:** a 50% do limite anunciado (40 por ~13 s), o teto seria ~1,5 requisição por segundo; o medido foi ~0,5. Parte da diferença vem das retentativas de 500/503 e das pausas perto do fim da janela, mas a causa não foi investigada. A IA não mexeu no limitador: a meta é ser bom cliente, e a mudança é arriscada perto da demo.

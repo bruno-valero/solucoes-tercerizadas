@@ -59,6 +59,12 @@ Ao fim de cada entrega, o código é revisado por três agentes (Haiku × Sonnet
 
 **Depois do caminho mínimo**, por prioridade: reconciliação por hash (varredura completa; a função de hash já existe), busca, página Sincronização completa, falhas avançadas no portal falso, DDD e análise de domínio.
 
+## Decisões pendentes do candidato
+
+Levantadas no ensaio de 06/12 ([diário, entrada 32](../jornada.md#32-readme-final-etapa-12-e-ensaio-do-zero-etapa-13)):
+- **Demo e tempo da carga:** os históricos levam ~83 min, e a parte 1 da demo tem ~20 min. Mostrar o "subir do zero" ao vivo (lista em 1 min, históricos chegando, abrir uma entrega busca o dela na hora) ou subir antes da chamada?
+- **Ritmo dos históricos:** medido ~0,5 por segundo, contra um teto de ~1,5 a 50% do limite anunciado. Investigar o limitador ou manter como está?
+
 ## Decisões do candidato
 
 - **Não perguntar à equipe** como a demo acessa o portal depois que o acesso fecha. Lidar com pouca informação faz parte da avaliação, e o manual recusa dúvidas sobre o portal "porque descobrir isso é o desafio". O sistema é preparado para os dois casos:
