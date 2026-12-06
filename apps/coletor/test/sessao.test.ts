@@ -168,8 +168,9 @@ describe("sessão", { skip: PULAR }, () => {
         const bloqueio = (await sessaoSalva(amb)).login_bloqueado_ate;
         assert.ok(bloqueio, "bloqueio gravado");
         const restante = bloqueio.getTime() - Date.now();
-        // Com Retry-After o falso pede a janela do login (300 s); sem, vale o backoff base (120 s aqui).
-        if (retryAfter) assert.ok(restante > 290_000 && restante <= 300_000, String(restante));
+        // Com Retry-After o falso pede a janela do login (300 s; mais até 250 ms de folga do leitor
+        // compartilhado); sem, vale o backoff base (120 s aqui).
+        if (retryAfter) assert.ok(restante > 290_000 && restante <= 300_250, String(restante));
         else assert.ok(restante > 110_000 && restante <= 120_000, String(restante));
         assert.equal(amb.requisicoes("login"), 2);
 

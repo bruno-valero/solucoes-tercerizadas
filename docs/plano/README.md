@@ -1,6 +1,6 @@
 # Plano de trabalho
 
-Revisão 11 — 2026-12-05 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
+Revisão 12 — 2026-12-06 (Brasília). Documento vivo, dividido por assunto para que cada leitor (o candidato ou um agente) abra só a parte de que precisa.
 
 ## Contexto e prazos
 
@@ -22,7 +22,8 @@ Tudo deve ser revisado e entendido pelo candidato: na demo, ele precisa explicar
 Documentos relacionados:
 - [`../modelo/`](../modelo/README.md): o modelo formal (estados, rotas, invariantes, paginação, carga, **registro de incertezas**);
 - [`../jornada.md`](../jornada.md): o diário cronológico da interação humano–IA;
-- `../plans/`: planos específicos de uma etapa, se alguma precisar (nome ordenado, ex.: `06-coletor.md`);
+- [`../plans/09-reconciliacao.md`](../plans/09-reconciliacao.md): o plano específico da etapa 9 (o único em `../plans/`);
+- [`../demo.md`](../demo.md): o roteiro da demonstração; [`../dominio.md`](../dominio.md): o DDD estratégico;
 - [`../../README.md`](../../README.md): documento vivo para quem avalia, atualizado a cada etapa concluída.
 
 ## Revisões deste plano
@@ -40,3 +41,4 @@ Documentos relacionados:
 | 9 | Coletor em duas entregas (6a; 6b com a etapa 7) e revisão dos três modelos a cada entrega |
 | 10 | Decisões do candidato após a revisão da 6b e critério de aceite da etapa 7. Ver [diário](../jornada.md#25-revisão-da-6b-e-decisões-do-candidato) |
 | 11 | Complemento de interface pedido pelo candidato após testar a aplicação. Ver [diário](../jornada.md#27-uso-da-interface-durante-a-sincronização) |
+| 12 | Ensaio do zero; o limite do portal é uma cota que se recompõe, não uma janela; revisão geral e passada de documentação. Ver [diário](../jornada.md#33-o-ritmo-dos-históricos-é-o-teto-do-portal) |

@@ -84,6 +84,6 @@ Os demais (carga inicial, incremental, busca de históricos, sessão, reconcilia
 ## O que o modelo pede ao código
 
 - **Front-end:** as regras de exibição (rótulos e ordem de status) ainda estão em `formato.ts`, e a lista e o detalhe orquestram chamadas à API. Ao mexer nesses fluxos, levar para as camadas `dominio/`, `aplicacao/`, `adaptadores/`, `apresentacao/` ([`plano/interface.md`](plano/interface.md)).
-- **Reconciliação** (I10 e a varredura por hash): prevista na etapa 9.
-- **Documentação:** onde se lê "a sincronização é infraestrutura" (`modelo/invariantes.md`, `plano/dados.md`), acrescentar "em relação ao negócio logístico" (C1).
+- ~~**Reconciliação** (I10 e a varredura por hash)~~: feita na etapa 9 e validada no real em 06/12.
+- ~~**Documentação:** "a sincronização é infraestrutura em relação ao negócio logístico" (C1)~~: feito em `modelo/invariantes.md` e `plano/dados.md`.
 - **Pendência:** a análise de domínio (`não determinado`).

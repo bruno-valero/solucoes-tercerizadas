@@ -416,7 +416,7 @@ async function tratarApi(ctx: Contexto, req: IncomingMessage, res: ServerRespons
         : erro(429, "limite_requisicoes", "Muitas consultas em sequência. Aguarde alguns segundos.", cabecalhos),
     );
   }
-  if (ctx.falhas.consultar("erro_500", rota.chave)) {
+  if (ctx.falhas.consultar("erro_500", rota.chave, url.pathname)) {
     return saida(erro(500, "erro_interno", "Erro interno do servidor.", cabecalhos));
   }
   // 503 em JSON, da aplicação (OBSERVADO: `servico_indisponivel` em /v2/entregas e no detalhe, intermitente,

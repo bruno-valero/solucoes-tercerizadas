@@ -28,7 +28,7 @@ import type { Conexao } from "@rotacerta/banco";
 import { RespostaSessao } from "@rotacerta/contratos";
 import { codigoErro, ErroConta, ErroCredenciais, ErroEncerrando, ErroLoginBloqueado, ErroPortal } from "./erros.ts";
 import { registrarAlerta } from "./estado.ts";
-import type { ClientePortal, RespostaPortal } from "./http.ts";
+import { retryAfterMs, type ClientePortal, type RespostaPortal } from "./http.ts";
 import type { Log } from "./log.ts";
 import type { Telemetria } from "./telemetria.ts";
 import { duracao, hora } from "./tempo.ts";
@@ -338,11 +338,9 @@ export class Sessao {
     this.#falhasLogin++;
     if (codigo === "limite_excedido" || r.status === 429) {
       this.#bloqueiosSeguidos++;
-      const ra = Number(r.cabecalhos.get("retry-after"));
-      const ms = Math.min(
-        this.#o.bloqueioTetoMs,
-        Number.isFinite(ra) && ra > 0 ? ra * 1000 : this.#o.bloqueioBaseMs * 2 ** (this.#bloqueiosSeguidos - 1),
-      );
+      // Retry-After em segundos ou data HTTP (mesmo leitor do 429 das rotas de dados).
+      const ra = retryAfterMs(r.cabecalhos);
+      const ms = Math.min(this.#o.bloqueioTetoMs, ra ? ra.ms : this.#o.bloqueioBaseMs * 2 ** (this.#bloqueiosSeguidos - 1));
       const ate = Date.now() + Math.max(ms, this.#espacamento(this.#falhasLogin));
       await this.#definirBloqueio(ate, `${r.status} ${codigo || "limite"} no login`);
       this.#log("sessao", `login recusado por limite (${r.status} ${codigo}): próximo login só às ${hora(ate)} (${duracao(ate - Date.now())})`);

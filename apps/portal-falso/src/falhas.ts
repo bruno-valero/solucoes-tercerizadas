@@ -34,6 +34,11 @@ export interface OpcoesFalha {
   requisicoes?: number;
   /** Vale por esta duração (ms, no relógio do protocolo). */
   duracaoMs?: number;
+  /**
+   * `erro_500`: só o detalhe desta entrega falha (as outras respondem). Para testar uma entrega que
+   * falha sempre enquanto o portal funciona. Sem ele, vale para a rota inteira.
+   */
+  codigo?: string;
   /** Chance de a falha ocorrer em cada requisição afetada. Padrão: 1 (`erro_500`: 0,5). */
   probabilidade?: number;
   /** `latencia`: atraso em ms (padrão 1000). */
@@ -120,10 +125,11 @@ export class Falhas {
    * Pergunta se a falha `nome` atua nesta requisição (`rota` é `null` para rotas inexistentes). Se atua, consome uma das N requisições
    * (quando houver contagem) e devolve as opções; senão, `null`.
    */
-  consultar(nome: NomeFalha, rota: ChaveRota | null): OpcoesFalha | null {
+  consultar(nome: NomeFalha, rota: ChaveRota | null, caminho?: string): OpcoesFalha | null {
     this.#expirar();
     const e = this.#ativas.get(nome);
     if (!e) return null;
+    if (e.opcoes.codigo !== undefined && !(caminho ?? "").endsWith(`/entregas/${encodeURIComponent(e.opcoes.codigo)}`)) return null;
     const alvos = [e.opcoes.alvo ?? "todas"].flat();
     const vale = alvos.some((a) => a === "todas" || (rota !== null && (a === rota || GRUPOS[a]?.includes(rota))));
     if (!vale) return null;

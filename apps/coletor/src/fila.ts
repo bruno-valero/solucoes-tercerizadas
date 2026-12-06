@@ -131,6 +131,24 @@ export class Fila {
   }
 
   /** Adia sem contar tentativa (falha do portal inteiro, não do item). */
+  /**
+   * Reabre até `limite` itens esgotados cuja espera venceu há mais de `aposMs`, com prioridade 4 e
+   * UMA tentativa só (`tentativas = máximo − 1`): um item que continua falhando volta a esgotar na
+   * primeira falha, então o custo por varredura fica limitado a `limite` leituras. Só banco.
+   */
+  async reabrirEsgotadas(aposMs: number, limite: number): Promise<string[]> {
+    const linhas = await this.#sql<{ codigo_rastreio: string }[]>`
+      update fila_detalhes set estado = 'pendente', prioridade = 4, motivo = 'reabertura',
+        tentativas = ${Math.max(0, this.#maxTentativas - 1)}, versao = versao + 1,
+        solicitado_em = now(), proxima_tentativa_em = now()
+      where codigo_rastreio in (
+        select codigo_rastreio from fila_detalhes
+        where estado = 'esgotada' and proxima_tentativa_em < now() - ${aposMs} * interval '1 millisecond'
+        order by proxima_tentativa_em limit ${limite})
+      returning codigo_rastreio`;
+    return linhas.map((l) => l.codigo_rastreio);
+  }
+
   async adiar(item: ItemFila, ms: number): Promise<void> {
     await this.#sql`
       update fila_detalhes set proxima_tentativa_em = now() + ${ms} * interval '1 millisecond'

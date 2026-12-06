@@ -37,7 +37,7 @@
  *     /v2/entregas e no detalhe, intermitente (16% das requisições num período) e curado por retentativa.
  *     HIPÓTESE: o texto da mensagem e os cabeçalhos X-RateLimit-* na resposta. Probabilidade padrão 1;
  *     use `probabilidade: 0.16` para imitar o padrão.
- *   - erro_500: 500 `{"erro":"erro_interno","mensagem":...}` (OBSERVADO na lista e no detalhe). Padrão 0,5.
+ *   - erro_500: 500 `{"erro":"erro_interno","mensagem":...}` (OBSERVADO na lista e no detalhe). Padrão 0,5. Com `codigo`, só o detalhe dessa entrega falha.
  *   - rota_inexistente: a rota alvo responde o 404 `{"detail":"Not Found"}` do framework (OBSERVADO para
  *     rota que não existe), sem X-RateLimit-*: simula a remoção de uma versão. Vale antes de limite e login.
  *   - cliente_nao_suportado: toda requisição afetada responde `400 cliente_nao_suportado` (como o real faz

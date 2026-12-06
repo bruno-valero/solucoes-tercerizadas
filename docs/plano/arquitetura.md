@@ -6,7 +6,7 @@
 |---|---|
 | TypeScript em tudo (Node 24, pnpm, Zod 4, React, PostgreSQL) | Uma tipagem compartilhada entre coletor, API, interface e portal falso; o candidato domina TS |
 | **O banco é uma réplica sincronizada do portal:** a interface só lê do nosso banco, nunca do portal | Portal fora do ar não derruba a interface. Não é um cache de requisições: guarda cada entrega pelo código, nada expira, e o coletor atualiza o que mudou |
-| Compose com Postgres (com healthcheck) e **uma imagem da aplicação**. Um serviço `migrar` roda uma vez e os demais dependem dele. `api` serve a API e a interface estática. `coletor` roda isolado, com **uma única instância** garantida por `pg_advisory_lock` | Menos peças; sem corrida de migrações; sem dois coletores com duas sessões |
+| Compose com Postgres (com healthcheck) e **uma imagem da aplicação**. Um serviço `migrar` roda uma vez e os demais dependem dele. `api` serve a API e a interface estática. `coletor` roda isolado, com **uma única instância** garantida por `pg_try_advisory_lock` (o migrador usa `pg_advisory_lock`, que espera) | Menos peças; sem corrida de migrações; sem dois coletores com duas sessões |
 | Portal falso (`apps/portal-falso`), com o mesmo código em dois modos: servidor executável e servidor in-process nos testes. Fixtures = respostas reais. Gerador de milhares de entregas pela máquina de estados. Falhas injetáveis (429, 503 HTML, 401, lentidão, JSON truncado, campo novo, `liberado=false`, `encerrado=true`, remoção, data retroativa, data futura, mudança sem ocorrência) pelo `/_controle`. Serve o `bundle/` versionado | Testar sem tráfego observado e cobrir os cenários de correção. É também a **contingência da demo**, documentada com honestidade no README, caso o acesso esteja fechado |
 
 ## Bibliotecas (etapa 2b, revisada por Haiku × Sonnet × Opus)
@@ -19,7 +19,7 @@
 | API | **Fastify** + `@fastify/static` (serve a interface); validação com os schemas Zod diretamente, sem type-provider | Leve; um processo serve API e interface |
 | Interface | **React + Vite + TanStack Query**, sem roteador pesado | `refetchInterval` dá o polling pronto; build estático num estágio do Dockerfile multi-stage |
 | Postgres | Serviço no Compose, healthcheck **por TCP** (`pg_isready -h 127.0.0.1`), porta do host diferente de 5432, publicada **só em `127.0.0.1`** (API também); migrador com novas tentativas de conexão | Pelo socket Unix, o servidor temporário do initdb respondia "pronto" cedo demais; o banco guarda a sessão do portal |
-| Subir o projeto | **Makefile fino sobre o `docker compose`**; o README mostrará também os comandos `docker compose` equivalentes (etapa 12) | Poucos comandos para a demo, sem depender de `make` (ausente no Windows) |
+| Subir o projeto | **Makefile fino sobre o `docker compose`**; o README traz também os comandos `docker compose` equivalentes | Poucos comandos para a demo, sem depender de `make` (ausente no Windows) |
 
 ## Alvos do Makefile
 

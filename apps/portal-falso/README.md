@@ -38,7 +38,7 @@ Programático (`portal.controle.falhas.ativar(nome, opcoes)`) ou HTTP (`POST /_c
 | `erro_429` | 429 forçado |
 | `manutencao_503` | 503 em HTML, antes de qualquer verificação |
 | `servico_indisponivel_503` | 503 JSON `{"erro":"servico_indisponivel","mensagem":...}`, com `X-RateLimit-*`. Probabilidade padrão 1; `probabilidade: 0.16` imita o padrão observado |
-| `erro_500` | 500 `erro_interno` (probabilidade padrão 0,5) |
+| `erro_500` | 500 `erro_interno` (probabilidade padrão 0,5); com `codigo`, só o detalhe dessa entrega |
 | `rota_inexistente` | a rota alvo responde o 404 `{"detail":"Not Found"}` sem `X-RateLimit-*` e antes da autenticação (simula a remoção de uma versão) |
 | `cliente_nao_suportado` | toda requisição afetada responde `400 cliente_nao_suportado`, mesmo com o `X-RC-Client` certo (simula a exigência de outro cliente) |
 | `envelope_sem_itens` | a lista responde 200 sem `itens` e sem `total` (mantém `pagina`, `por_pagina`, `total_paginas`) |

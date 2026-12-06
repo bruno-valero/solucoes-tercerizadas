@@ -77,7 +77,7 @@ No máximo uma faixa por rota: a mudança técnica vence a falha da mesma rota.
 
 ## Não verificado
 
-Celular e telas estreitas, e o tema claro, **não foram verificados** (só o tema escuro, no Chrome headless); a exceção é o bloco Reconciliação, visto em 390 px de largura e no tema claro. O layout usa grades flexíveis, mas não há garantia de que seja responsivo. O botão "Reconciliar agora" foi exercitado no navegador headless contra um banco semeado e com o estado da varredura simulado por SQL, **nunca contra o coletor real** (a etapa 9 do coletor corre em outra frente).
+Celular e telas estreitas, e o tema claro, **não foram verificados** (só o tema escuro, no Chrome headless); a exceção é o bloco Reconciliação, visto em 390 px de largura e no tema claro. O layout usa grades flexíveis, mas não há garantia de que seja responsivo. O botão "Reconciliar agora" foi exercitado no navegador headless contra um banco semeado e com o estado da varredura simulado por SQL, e não neste teste de interface. Contra o coletor real, foi exercitado pela API (`POST /api/reconciliar`) em 06/12, na validação da etapa 9 ([jornada 31](../../docs/jornada.md#31-etapa-9-no-portal-real-e-fechamento-da-etapa-8)).
 
 ## Testes
 

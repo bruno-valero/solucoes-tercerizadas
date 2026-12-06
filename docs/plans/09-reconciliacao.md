@@ -41,7 +41,7 @@ Plano específico da etapa 9 ([`../plano/etapas.md`](../plano/etapas.md)), revis
 
 ## Custo (bom cliente)
 
-~41 páginas + ~33 detalhes de não finais + 1 painel ≈ **75 requisições por varredura**. O ritmo é 50% do limite anunciado, entre ~1,5 e 10 requisições por segundo conforme a janela (de 3 a 13 s em 05/12); a varredura leva de ~15 a ~50 s de tráfego espalhado entre os ciclos do incremental. *(Correção de 06/12: a "janela" era o tempo até a cota encher, e o ritmo em regime é ~0,67 req/s ([`portal.md`](../plano/portal.md#limite-de-requisições)); a varredura medida levou ~2 min.)* Com o intervalo de 15 min, são ~5 requisições por minuto, da mesma ordem de grandeza que o incremental.
+~41 páginas + ~33 detalhes de não finais + 1 painel ≈ **75 requisições por varredura**. O ritmo é o da recomposição da cota do portal, ~0,67 requisição por segundo ([`portal.md`](../plano/portal.md#limite-de-requisições), medido em 06/12; este plano supunha uma janela de 3 a 13 s); no real, a varredura levou ~2 min. Com o intervalo de 15 min, são ~5 requisições por minuto, da mesma ordem de grandeza que o incremental.
 
 ## Logs (para a demo)
 

@@ -26,6 +26,11 @@ const ALERTAS = new Map<string, { titulo: string; impacto: string; tom: TomDoAle
     impacto: "Um campo da entrega veio em um formato diferente do esperado. Veja nos detalhes quais campos foram afetados.",
     tom: "alerta",
   }],
+  ["gravacao_recusada", {
+    titulo: "Dado recusado pelo banco",
+    impacto: "O portal mandou um valor que o banco não aceita (por exemplo, um caractere nulo num texto). Essa entrega ou o histórico dela não foi gravado; os detalhes mostram o erro. O coletor tenta de novo e segue com as outras.",
+    tom: "erro",
+  }],
   ["regressao_atualizado_em", {
     titulo: "Data de atualização voltou no tempo",
     impacto: "O detalhe do portal confirmou um horário de atualização anterior ao que estava registrado na base.",

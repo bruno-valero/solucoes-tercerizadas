@@ -30,7 +30,7 @@ As revisões do plano tinham listado essas perguntas.
 | `atualizado_desde` é inclusivo? Quais formatos aceita? | **Inclusivo.** Aceita ISO com fuso, sem fuso (interpretado como −03:00), UTC (`Z`) e só minutos (`2026-12-04T21:14`, como a tela envia). Os quatro deram o mesmo resultado, em ordem crescente | `06-*` a `09-*` | Filtro confiável para limitar o incremental (`marca − margem`) |
 | `por_pagina=100` é aceito? | **Recortado em silêncio para 50** (sem erro) | `10-*` | Usar o `por_pagina` que a **resposta** devolve, nunca o pedido. A lista completa custa 36 páginas (1.756 entregas) |
 | Um segundo login derruba a primeira sessão? | **Não.** Token e renovação da sessão 1 continuaram válidos | `12-*` a `14-*` | Navegador aberto na demo não expulsa o coletor |
-| Qual é o limite de requisições? | **Mudou:** agora `X-RateLimit-Limit: 40`, reset de 2 s (antes 20, reset de 3–5 s) | cabeçalhos de todas as respostas `/v2` | O portal evolui de verdade. O limite é sempre lido dos cabeçalhos, nunca fixado no código |
+| Qual é o limite de requisições? | **Mudou:** agora `X-RateLimit-Limit: 40`, reset de 2 s (antes 20, reset de 3–5 s). Em 06/12 se viu que o reset é o tempo até a cota encher, não uma janela ([`portal.md`](../../docs/plano/portal.md#limite-de-requisições)) | cabeçalhos de todas as respostas `/v2` | O portal evolui de verdade. O limite é sempre lido dos cabeçalhos, nunca fixado no código |
 | Ritmo de crescimento | **+27 entregas em ~2 h** (1.729 às 19:26 → 1.756 às 21:20) | `11-*` | O salto 20 → 138 → 402 por dia era o histórico gerado na criação da conta, não aceleração. Estimativa para a demo: **~2,5–3 mil** entregas, não 5–8 mil |
 
 ## O que deu errado no caminho

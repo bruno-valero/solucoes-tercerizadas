@@ -16,12 +16,12 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 
 | Momento | O que mostrar | O que dizer |
 |---|---|---|
-| Subir do zero | `make zerar` e `make local` (~30 s com a imagem em cache; medir o build no ensaio) | "Uma imagem, quatro serviços: banco, migração, API com a interface, e o coletor, o único que fala com o portal" |
+| Subir do zero | `make zerar` e `make local` (21 s no ensaio do zero, build sem cache, com as imagens base já baixadas) | "Uma imagem, quatro serviços: banco, migração, API com a interface, e o coletor, o único que fala com o portal" |
 | Login | `[sessao] login nº 1` | "A sessão fica no banco: um reinício não gasta login; o cookie troca a cada renovação e é regravado na hora" |
 | Lista completa | `[carga] página x/y…` e `[carga] autoverificação ok: N entregas distintas vistas ≥ total N` | "Paginação por offset em ordem **decrescente** de `criado_em`: uma entrega nova vai para o topo já lido e faz no máximo uma releitura (o upsert absorve), nunca um salto. A autoverificação confere o total" |
-| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, no ritmo em que a cota do portal se recompõe (~40 por minuto), com metade dela guardada. No ensaio levou 83 min para 2.280 históricos (~0,5/s); mais rápido só passando do limite. Enquanto isso a interface já mostra todas as entregas" |
+| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, no ritmo em que a cota do portal se recompõe (~40 por minuto), com metade dela guardada. No ensaio levou 83 min para 2.280 históricos (~0,5/s; são mais que as 2.201 entregas da lista porque o portal criou entregas durante esses 83 min e as mudanças pedem releitura); mais rápido só passando do limite. Enquanto isso a interface já mostra todas as entregas" |
 | Abrir uma entrega durante a carga | "Buscando histórico…" e o histórico aparece em segundos | "Ao abrir, o histórico dela fura a fila" |
-| Em dia | `[incremental] N mudança(s): CÓDIGO status → status` e o destaque da linha | "A cada ~10 s com a tela aberta (~30 s em repouso) pergunto ao portal só o que mudou, com `atualizado_desde`: normalmente uma página. Nesse regime, nunca mais que ~3 abas do próprio portal, que recarrega a lista a cada 30 s" |
+| Em dia | `[incremental] N mudança(s): CÓDIGO status → status` e o destaque da linha | "A cada ~10 s com a tela aberta (~30 s sem a tela aberta) pergunto ao portal só o que mudou, com `atualizado_desde`: normalmente uma página. Nesse regime, nunca mais que ~3 abas do próprio portal, que recarrega a lista a cada 30 s ([inferido do bundle](plano/portal.md))" |
 
 ## O que acontece quando o portal falha, em cinco frases
 
@@ -44,7 +44,8 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | **Indisponibilidade** | | |
 | 500 / `503 servico_indisponivel` intermitentes (vistos no real: 16% num período) | retenta com backoff; o histórico volta para a fila | `[saude] lista: ok → falhando (503 servico_indisponivel)` e depois `falhando → ok` |
 | Lentidão ou timeout (15 s; 30 s no login) | marca a rota lenta; retenta | `[saude] lista: ok → lenta (N ms)`; `[http] sem resposta em 15 s em …` |
-| JSON truncado; 503 em HTML (manutenção) | retenta | `[http] 200 com corpo que não é JSON válido (truncado?)…`; `[http] 503 em HTML (manutenção)…` |
+| JSON truncado; 503 em HTML (manutenção) | retenta; se o 5xx trouxer `Retry-After`, pausa tudo pelo tempo pedido (teto 1 h) | `[http] 200 com corpo que não é JSON válido (truncado?)…`; `[http] 503 em HTML (manutenção)…: nova tentativa em N s (Retry-After)` |
+| Uma entrega só com detalhe dando 500, o resto em dia | depois de 3 falhas seguidas com outros detalhes respondendo, conta como falha daquela entrega (com o detalhe inteiro fora, não conta) | `[detalhes] CÓDIGO: o detalhe falhou 3 vezes seguidas enquanto outros detalhes respondiam…` |
 | Rota fora por mais de 60 s | segue com o resto. **Lista fora durante a carga:** a carga espera; **detalhe fora:** só os históricos envelhecem; **painel fora:** nada muda | `[saude] … falhando`, e a faixa "Falha ou mudança técnica no portal" na interface, com o que está velho e desde quando |
 | **Sessão e conta** | | |
 | Token vencido | renova | `[sessao] token renovado…` |
@@ -57,6 +58,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Ocorrência com data retroativa | dentro da margem (5 min): o incremental pega; além dela, a reconciliação (hash da lista e releitura das não finais); numa entrega final, abrir a entrega | `[reconciliacao] CÓDIGO: campos diferentes na lista (hash); histórico na fila` |
 | Data no futuro | a marca fica limitada ao relógio do portal | `[incremental] atualizado_em no futuro visto; marca limitada ao relógio do portal` |
 | Campo ou tipo novo (visto no real: `canal_venda` e dois tipos de ocorrência) | grava no bruto sem quebrar nem rebuscar tudo | nenhum: é o comportamento normal |
+| Valor que o banco não aceita (ex.: caractere nulo num texto) | pula só aquela entrega, com o alerta "Dado recusado pelo banco"; o resto segue | `[gravacao] CÓDIGO: ignorado, o banco recusou o dado…` ou `…o banco recusou o histórico…` |
 | Versão da API ou cliente exigido muda | detecta em 1 a 2 min (3 sinais seguidos, com outra rota saudável) | `[portal] o portal parece ter mudado na rota …`; faixa vermelha; ajustar `PORTAL_PREFIXO_DADOS`/`PORTAL_CLIENTE` no `.env` e `docker compose up -d coletor` (um `restart` não relê o `.env`) |
 | Descontinuação anunciada (`Deprecation`/`Sunset`) | avisa e segue | `[portal] aviso: o portal anunciou descontinuação…` |
 | Coletor reiniciado | reaproveita a sessão e retoma a carga | `[sessao] sessão salva reaproveitada…`; `[carga] retomando a carga inicial no offset N` |
@@ -65,7 +67,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Entrega removida | não vista na varredura completa + 404 do detalhe → marcada ausente (continua na base, com aviso); reaparecendo, a marca some | `[reconciliacao] CÓDIGO ausente no portal (404 do detalhe depois de uma varredura completa)` |
 | Contagem diferente do painel | alerta só se a mesma divergência se repetir em 2 varreduras | `[reconciliacao] contagem diferente do painel pela 2ª varredura seguida: …` |
 
-**Para não esperar os 15 min:** o botão "Reconciliar agora" da página Sincronização começa uma varredura (`[reconciliacao] varredura N começando (pedida pela interface)`); ela leva de 1 a 2 min contra o real. Durante a carga inicial a reconciliação não começa (espera a fila de históricos da carga esvaziar): remoção e mudança sem ocorrência só aparecem depois.
+**Para não esperar os 15 min:** o botão "Reconciliar agora" da página Sincronização começa uma varredura (`[reconciliacao] varredura N começando (pedida pela interface ou por um 404 do detalhe)`); ela leva de 1 a 2 min contra o real. Durante a carga inicial a reconciliação não começa (espera a fila de históricos da carga esvaziar): remoção e mudança sem ocorrência só aparecem depois.
 
 ## Plano B
 

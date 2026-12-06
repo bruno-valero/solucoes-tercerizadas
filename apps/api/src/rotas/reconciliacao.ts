@@ -95,7 +95,10 @@ export function montarReconciliacao(l: LinhaReconciliacao | undefined) {
 }
 
 /** Lê o estado da reconciliação. Funciona com o banco antes da primeira varredura (tudo nulo) e sem a linha do coletor. */
-export async function lerReconciliacao(sql: Conexao) {
+/** Conexão ou transação (a rota de sincronização lê dentro de uma fotografia). */
+type Consulta = Conexao | Parameters<Extract<Parameters<Conexao["begin"]>[1], (...a: never[]) => unknown>>[0];
+
+export async function lerReconciliacao(sql: Consulta) {
   const [linha] = await sql<LinhaReconciliacao[]>`
     select e.varredura_id, e.varredura_offset, e.varredura_iniciada_em, e.varredura_teve_erro,
            e.ultima_reconciliacao_em, e.varredura_etapa, e.varredura_total_inicial,

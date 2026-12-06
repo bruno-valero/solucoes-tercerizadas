@@ -1,6 +1,6 @@
 /** Detalhe de uma entrega: dados, avisos e a linha do tempo com o histórico completo. */
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AlertaApi } from "@rotacerta/contratos/api";
 import { buscarEntrega, ErroDaApi, pedirAtualizacao } from "./adaptadores/api.ts";
 import { deveSolicitar, descreverErro, type EstadoPedido } from "./logica.ts";
@@ -60,11 +60,15 @@ export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoD
   // abertura; a API agrupa pedidos repetidos em 10 s e respeita o backoff do portal). É o que
   // pega uma ocorrência inserida no meio do histórico de uma entrega final: ela não muda a
   // lista nem o hash, e a reconciliação só relê as não finais. Com pendência, o efeito acima já pede.
+  // Se o pedido falhar, a tela diz isso (discreto): o histórico mostrado é o guardado, sem conferência.
   const releuAoAbrir = useRef(false);
+  const [releituraFalhou, setReleituraFalhou] = useState<string | null>(null);
   useEffect(() => {
     if (releuAoAbrir.current || !entrega || entrega.ausente_no_portal || pendente) return;
     releuAoAbrir.current = true;
-    pedirAtualizacao(codigo).catch(() => undefined);
+    pedirAtualizacao(codigo).catch((erro: unknown) =>
+      setReleituraFalhou(descreverErro(erro instanceof ErroDaApi ? erro.status : undefined, (erro as Error)?.message ?? "").replace(/\.$/, "")),
+    );
   }, [entrega, pendente]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const botaoVoltar = (
@@ -113,6 +117,9 @@ export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoD
       )}
       {entrega.formato_inesperado && !entrega.alertas.some((alerta) => alerta.tipo === "formato_inesperado") && (
         <p className="detalhe-nota"><IconeDoDetalhe nome="alerta" /> <span>Formato inesperado em dados da entrega{camposInvalidos ? ` (${camposInvalidos})` : ""}.</span></p>
+      )}
+      {releituraFalhou && (
+        <p className="detalhe-nota"><IconeDoDetalhe nome="alerta" /> <span>Não consegui pedir a conferência do histórico ao abrir ({releituraFalhou}). O histórico abaixo é o guardado na base.</span></p>
       )}
       {entrega.alertas.length > 0 && <AlertasDaEntrega alertas={entrega.alertas} camposInvalidos={camposInvalidos} />}
 

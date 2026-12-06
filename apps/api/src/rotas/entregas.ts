@@ -152,43 +152,49 @@ export function rotasEntregas(sql: Conexao): FastifyPluginAsync {
 
     app.get<{ Params: { codigo: string } }>("/api/entregas/:codigo", async (req) => {
       const codigo = req.params.codigo;
-      const [linha] = await sql<
-        (LinhaItem & {
-          peso_kg: string | null;
-          volumes: number | null;
-          valor_mercadoria: string | null;
-          valor_frete: string | null;
-          campos_invalidos: string[];
-          ausente_desde: Date | null;
-          historico_ate: Date | null;
-          historico_sincronizado_em: Date | null;
-          visto_em: Date;
-        })[]
-      >`select ${sql.unsafe(COLUNAS_ITEM)}, peso_kg, volumes, valor_mercadoria, valor_frete,
-          campos_invalidos, ausente_desde, historico_ate, historico_sincronizado_em, visto_em
-        from entregas where codigo_rastreio = ${codigo}`;
-      if (!linha) throw new ErroHttp(404, "nao_encontrado", `Entrega ${codigo} não encontrada.`);
+      // Uma fotografia só (repeatable read): a entrega, o histórico, os alertas e a fila do mesmo
+      // instante. Sem isso, uma gravação do coletor entre as leituras mostraria o status novo com o
+      // histórico velho até a próxima consulta.
+      const { linha, ocorrencias, alertas, pedidoFila } = await sql.begin("isolation level repeatable read read only", async (tx) => {
+        const [linha] = await tx<
+          (LinhaItem & {
+            peso_kg: string | null;
+            volumes: number | null;
+            valor_mercadoria: string | null;
+            valor_frete: string | null;
+            campos_invalidos: string[];
+            ausente_desde: Date | null;
+            historico_ate: Date | null;
+            historico_sincronizado_em: Date | null;
+            visto_em: Date;
+          })[]
+        >`select ${sql.unsafe(COLUNAS_ITEM)}, peso_kg, volumes, valor_mercadoria, valor_frete,
+            campos_invalidos, ausente_desde, historico_ate, historico_sincronizado_em, visto_em
+          from entregas where codigo_rastreio = ${codigo}`;
+        if (!linha) throw new ErroHttp(404, "nao_encontrado", `Entrega ${codigo} não encontrada.`);
 
-      const [ocorrencias, alertas, [pedidoFila]] = await Promise.all([
-        sql<{ seq: number; tipo: string | null; descricao: string | null; local: string | null; ocorrido_em: Date | null }[]>`
-          select seq, tipo, descricao, local, ocorrido_em from ocorrencias
-          where codigo_rastreio = ${codigo} order by seq`,
-        sql<
-          {
-            id: number;
-            chave: string;
-            tipo: string;
-            codigo_rastreio: string | null;
-            detalhes: Record<string, unknown>;
-            contagem: number;
-            primeiro_em: Date;
-            ultimo_em: Date;
-          }[]
-        >`select id, chave, tipo, codigo_rastreio, detalhes, contagem, primeiro_em, ultimo_em
-          from alertas where codigo_rastreio = ${codigo} and resolvido_em is null order by ultimo_em desc`,
-        sql<{ prioridade: number; estado: "pendente" | "esgotada"; tentativas: number; proxima_tentativa_em: Date }[]>`
-          select prioridade, estado, tentativas, proxima_tentativa_em from fila_detalhes where codigo_rastreio = ${codigo}`,
-      ]);
+        const [ocorrencias, alertas, [pedidoFila]] = await Promise.all([
+          tx<{ seq: number; tipo: string | null; descricao: string | null; local: string | null; ocorrido_em: Date | null }[]>`
+            select seq, tipo, descricao, local, ocorrido_em from ocorrencias
+            where codigo_rastreio = ${codigo} order by seq`,
+          tx<
+            {
+              id: number;
+              chave: string;
+              tipo: string;
+              codigo_rastreio: string | null;
+              detalhes: Record<string, unknown>;
+              contagem: number;
+              primeiro_em: Date;
+              ultimo_em: Date;
+            }[]
+          >`select id, chave, tipo, codigo_rastreio, detalhes, contagem, primeiro_em, ultimo_em
+            from alertas where codigo_rastreio = ${codigo} and resolvido_em is null order by ultimo_em desc`,
+          tx<{ prioridade: number; estado: "pendente" | "esgotada"; tentativas: number; proxima_tentativa_em: Date }[]>`
+            select prioridade, estado, tentativas, proxima_tentativa_em from fila_detalhes where codigo_rastreio = ${codigo}`,
+        ]);
+        return { linha, ocorrencias, alertas, pedidoFila };
+      });
 
       return validar(EntregaDetalheApi, {
         ...montarItem(linha),

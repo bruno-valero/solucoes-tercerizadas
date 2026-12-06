@@ -96,13 +96,14 @@ function avisoDeFalha(f: { rota: string; desde: Date; ultimo_sucesso_em: Date | 
 export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
   return async (app) => {
     app.get("/api/sincronizacao", async () => {
-      const [[estado], reconciliacao, rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos, falhas] = await Promise.all([
-        sql<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
+      // Uma fotografia só (repeatable read): contagens, fila e alertas do mesmo instante.
+      const [[estado], reconciliacao, rotas, fila, porStatus, [totais], [alertasAbertos], alertas, esgotadas, ausentes, formato, avisos, falhas] = await sql.begin("isolation level repeatable read read only", (tx) => Promise.all([
+        tx<LinhaEstado[]>`select portal_url, modo, motivo_modo, fase_a_concluida, fase_a_offset, fase_a_total_inicial,
             fase_a_iniciada_em, fase_a_complementar, marca_incremental, ultimo_ciclo_em, conta_estado, painel_por_status,
             contagem_divergente_ciclos, contadores, atualizado_em
           from estado_coletor where id = 1`,
-        lerReconciliacao(sql),
-        sql<
+        lerReconciliacao(tx),
+        tx<
           {
             rota: string;
             estado: string;
@@ -115,18 +116,18 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           }[]
         >`select rota, estado, desde, ultimo_sucesso_em, ultima_falha_em, falhas_consecutivas, ultimo_erro, latencia_ms
           from saude_rotas`,
-        sql<{ prioridade: number; estado: string; total: number }[]>`
+        tx<{ prioridade: number; estado: string; total: number }[]>`
           select prioridade, estado, count(*)::bigint as total from fila_detalhes group by prioridade, estado`,
-        sql<{ status: string | null; total: number }[]>`
+        tx<{ status: string | null; total: number }[]>`
           select status, count(*)::bigint as total from entregas where not ausente_no_portal group by status`,
-        sql<{ visiveis: number; ausentes: number; formato_inesperado: number; historicos_pendentes: number }[]>`
+        tx<{ visiveis: number; ausentes: number; formato_inesperado: number; historicos_pendentes: number }[]>`
           select count(*) filter (where not ausente_no_portal)::bigint as visiveis,
                  count(*) filter (where ausente_no_portal)::bigint as ausentes,
                  count(*) filter (where formato_inesperado)::bigint as formato_inesperado,
                  count(*) filter (where historico_pendente and not ausente_no_portal)::bigint as historicos_pendentes
           from entregas`,
-        sql<{ total: number }[]>`select count(*)::bigint as total from alertas where resolvido_em is null`,
-        sql<
+        tx<{ total: number }[]>`select count(*)::bigint as total from alertas where resolvido_em is null`,
+        tx<
           {
             id: number;
             chave: string;
@@ -139,25 +140,25 @@ export function rotasSincronizacao(sql: Conexao): FastifyPluginAsync {
           }[]
         >`select id, chave, tipo, codigo_rastreio, detalhes, contagem, primeiro_em, ultimo_em
           from alertas where resolvido_em is null order by ultimo_em desc limit 20`,
-        sql<{ codigo_rastreio: string; tentativas: number; ultimo_erro: string | null }[]>`
+        tx<{ codigo_rastreio: string; tentativas: number; ultimo_erro: string | null }[]>`
           select codigo_rastreio, tentativas, ultimo_erro from fila_detalhes
           where estado = 'esgotada' order by solicitado_em desc limit 10`,
-        sql<{ codigo_rastreio: string; ausente_desde: Date | null }[]>`
+        tx<{ codigo_rastreio: string; ausente_desde: Date | null }[]>`
           select codigo_rastreio, ausente_desde from entregas where ausente_no_portal
           order by ausente_desde desc nulls last, codigo_rastreio limit 20`,
-        sql<{ codigo_rastreio: string; campos_invalidos: string[] }[]>`
+        tx<{ codigo_rastreio: string; campos_invalidos: string[] }[]>`
           select codigo_rastreio, campos_invalidos from entregas where formato_inesperado
           order by atualizado_em desc nulls last, codigo_rastreio limit 20`,
-        sql<{ id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }[]>`
+        tx<{ id: number; tipo: string; detalhes: unknown; primeiro_em: Date; ultimo_em: Date }[]>`
           select id, tipo, detalhes, primeiro_em, ultimo_em from alertas
-          where resolvido_em is null and tipo = any(${sql.array([...TIPOS_AVISO_PORTAL])})
+          where resolvido_em is null and tipo = any(${tx.array([...TIPOS_AVISO_PORTAL])})
           order by (tipo = 'mudanca_no_portal') desc, ultimo_em desc limit 5`,
         // Falha persistente: rota `falhando` há mais de 60 s. O painel não entra (só afeta a conferência de contagens).
-        sql<{ rota: string; desde: Date; ultimo_sucesso_em: Date | null; ultimo_erro: string | null; falhas_consecutivas: number; agora: Date }[]>`
+        tx<{ rota: string; desde: Date; ultimo_sucesso_em: Date | null; ultimo_erro: string | null; falhas_consecutivas: number; agora: Date }[]>`
           select rota, desde, ultimo_sucesso_em, ultimo_erro, falhas_consecutivas, now() as agora from saude_rotas
           where estado = 'falhando' and rota <> 'painel' and desde < now() - make_interval(secs => ${FALHA_PERSISTENTE_SEGUNDOS})
           order by desde`,
-      ]);
+      ]));
 
       // Fila por prioridade.
       const prioridades = new Map<number, { prioridade: number; pendentes: number; esgotadas: number }>();

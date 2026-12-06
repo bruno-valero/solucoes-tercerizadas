@@ -191,13 +191,13 @@ describe("reconciliação: ausência", { skip: PULAR }, () => {
     });
   });
 
-  it("404 de um pedido da interface, fora de uma varredura (não é candidata): só log", async () => {
+  it("404 de um pedido da interface, fora de uma varredura (não é candidata): não marca ausente, só registra (e no máximo antecipa a varredura)", async () => {
     await cenario(async (amb) => {
       const alvo = amb.portal.controle.entregas()[0]!.codigo_rastreio as string;
       amb.portal.controle.dados.removerEntrega({ codigo: alvo });
       // Como a API grava (apps/api): prioridade 0, motivo 'interface'.
       await amb.banco.sql`insert into fila_detalhes (codigo_rastreio, prioridade, motivo) values (${alvo}, 0, 'interface')`;
-      await esperarAte(() => amb.log.linhas.some((l) => l.includes(`${alvo}: 404 (entrega não encontrada) no detalhe; não é candidata`)), 10_000, "404 registrado");
+      await esperarAte(() => amb.log.linhas.some((l) => l.includes(`${alvo}: 404 (entrega não encontrada) no detalhe, fora de uma varredura completa`)), 10_000, "404 registrado");
       assert.deepEqual(await ausentes(amb), []);
     });
   });

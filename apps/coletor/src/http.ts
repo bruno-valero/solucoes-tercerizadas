@@ -8,6 +8,8 @@
  *   porque lá ele significa `limite_excedido`.
  * - 5xx, rede, timeout, 2xx com JSON inválido (truncado): retentativa com backoff, até
  *   `tentativas`; depois, `ErroPortal`. O 503 em HTML (manutenção) é tratado sem exigir JSON.
+ *   Um 5xx com `Retry-After` (ex.: 503 de manutenção) espera o que o portal pediu (teto de 1 h),
+ *   e a pausa vale para todas as requisições, como no 429.
  * - Os demais status (2xx, 3xx, 4xx) voltam para quem chamou, que decide o que significam.
  *
  * Saúde da rota: 2xx e 404 de entrega inexistente (`nao_encontrado`) contam como `ok`; 3xx e os demais 4xx como `falhando`; 401 e 403 não
@@ -87,7 +89,7 @@ export interface OpcoesCliente {
 }
 
 type Tentativa =
-  | { tipo: "resposta"; resposta: RespostaPortal; jsonOk: boolean; html: boolean; espera429?: { ms: number; fonte: string } }
+  | { tipo: "resposta"; resposta: RespostaPortal; jsonOk: boolean; html: boolean; espera429?: { ms: number; fonte: string }; espera5xx?: number }
   | { tipo: "falha"; falha: TipoFalha; detalhe: string };
 
 export class ClientePortal {
@@ -169,8 +171,9 @@ export class ClientePortal {
       if (falhas >= maxFalhas) {
         throw new ErroPortal(p.rota, falha.tipo, `${p.rota}: ${falha.detalhe} (${falhas} tentativa(s))`, falha.status);
       }
-      const ms = backoff(falhas, this.#backoffBaseMs, this.#backoffTetoMs);
-      this.#log("http", `${falha.detalhe} em ${p.rota}: nova tentativa em ${duracao(ms)} (${falhas + 1}/${maxFalhas})`);
+      const pedido = t.tipo === "resposta" ? t.espera5xx : undefined;
+      const ms = pedido ?? backoff(falhas, this.#backoffBaseMs, this.#backoffTetoMs);
+      this.#log("http", `${falha.detalhe} em ${p.rota}: nova tentativa em ${duracao(ms)}${pedido !== undefined ? " (Retry-After)" : ""} (${falhas + 1}/${maxFalhas})`);
       await dormir(ms, this.#sinal);
     }
   }
@@ -244,6 +247,17 @@ export class ClientePortal {
       this.#limitador.pausar(espera.ms);
     }
 
+    // 5xx com Retry-After (manutenção): o portal pediu para esperar; pausa todas as requisições.
+    let espera5xx: number | undefined;
+    if (res.status >= 500) {
+      const ra = retryAfterMs(res.headers);
+      if (ra) {
+        if (ra.limitado) this.#log("http", `Retry-After de ${ra.pedidoS} s acima do teto: esperando ${duracao(ra.ms)}`);
+        espera5xx = ra.ms;
+        this.#limitador.pausar(ra.ms);
+      }
+    }
+
     const novo = extrairCookie(res.headers.getSetCookie());
     if (novo && p.aoReceberCookie) await p.aoReceberCookie(novo.valor, novo.maxAgeS);
     await this.#vigia?.cabecalhos(p.rota, res.headers).catch(() => {});
@@ -271,6 +285,7 @@ export class ClientePortal {
       jsonOk,
       html: /text\/html/i.test(res.headers.get("content-type") ?? ""),
       ...(espera ? { espera429: { ms: espera.ms, fonte: espera.fonte } } : {}),
+      ...(espera5xx !== undefined ? { espera5xx } : {}),
       resposta: {
         status: res.status,
         corpo,
@@ -322,24 +337,32 @@ export function espera429(
   seguidos: number,
   baseMs: number,
 ): { ms: number; fonte: string; limitado?: boolean; pedidoS?: number } {
-  const folga = Math.round(Math.random() * 250);
+  const ra = retryAfterMs(cabecalhos);
+  if (ra) return { ...ra, fonte: "Retry-After" };
+  const reset = segundosAteReset(cabecalhos.get("x-ratelimit-reset"));
+  if (reset !== null && reset > 0) return { ms: Math.max(500, Math.ceil(reset * 1000)) + Math.round(Math.random() * 250), fonte: "X-RateLimit-Reset" };
+  return { ms: backoff(seguidos, baseMs, 60_000), fonte: `backoff, ${seguidos}º 429 sem cabeçalho de espera` };
+}
+
+/**
+ * `Retry-After` em ms (segundos ou data HTTP, medida contra o `Date` do portal), entre 500 ms e o
+ * teto de 1 h, mais uma folga de até 250 ms. `null` se ausente ou ilegível. `limitado`: o pedido
+ * passou do teto (vai para o log).
+ */
+export function retryAfterMs(cabecalhos: Headers): { ms: number; limitado: boolean; pedidoS: number } | null {
   const ra = cabecalhos.get("retry-after")?.trim();
-  if (ra) {
-    let pedidoMs: number | null = null;
-    if (/^\d+(\.\d+)?$/.test(ra)) pedidoMs = Number(ra) * 1000;
-    else {
-      const quando = Date.parse(ra);
-      if (Number.isFinite(quando)) {
-        const agoraPortal = Date.parse(cabecalhos.get("date") ?? "");
-        pedidoMs = quando - (Number.isFinite(agoraPortal) ? agoraPortal : Date.now());
-      }
-    }
-    if (pedidoMs !== null) {
-      const ms = Math.min(MAX_RETRY_AFTER_MS, Math.max(500, Math.ceil(pedidoMs)));
-      return { ms: ms + folga, fonte: "Retry-After", limitado: pedidoMs > MAX_RETRY_AFTER_MS, pedidoS: Math.round(pedidoMs / 1000) };
+  if (!ra) return null;
+  let pedidoMs: number | null = null;
+  if (/^\d+(\.\d+)?$/.test(ra)) pedidoMs = Number(ra) * 1000;
+  else {
+    const quando = Date.parse(ra);
+    if (Number.isFinite(quando)) {
+      const agoraPortal = Date.parse(cabecalhos.get("date") ?? "");
+      pedidoMs = quando - (Number.isFinite(agoraPortal) ? agoraPortal : Date.now());
     }
   }
-  const reset = segundosAteReset(cabecalhos.get("x-ratelimit-reset"));
-  if (reset !== null && reset > 0) return { ms: Math.max(500, Math.ceil(reset * 1000)) + folga, fonte: "X-RateLimit-Reset" };
-  return { ms: backoff(seguidos, baseMs, 60_000), fonte: `backoff, ${seguidos}º 429 sem cabeçalho de espera` };
+  if (pedidoMs === null) return null;
+  const folga = Math.round(Math.random() * 250);
+  const ms = Math.min(MAX_RETRY_AFTER_MS, Math.max(500, Math.ceil(pedidoMs)));
+  return { ms: ms + folga, limitado: pedidoMs > MAX_RETRY_AFTER_MS, pedidoS: Math.round(pedidoMs / 1000) };
 }

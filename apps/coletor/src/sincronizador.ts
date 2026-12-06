@@ -118,7 +118,34 @@ const TRAVA_AUSENCIA = 0.05;
 /** Erros do portal inteiro (não do item): adiam o item sem contar tentativa e sobem para o laço. */
 const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca", "http_5xx"]);
 
+/**
+ * Falhas do portal que podem ser do ITEM e não do portal inteiro (um detalhe que sempre dá 500).
+ * Só contam quando o portal respondeu a outras requisições entre uma falha e a seguinte.
+ */
+const FALHAS_QUE_PODEM_SER_DO_ITEM = new Set(["http_5xx", "timeout", "rede"]);
+/** Falhas seguidas de um item, com o portal respondendo às outras, até virar falha do item. */
+const FALHAS_ISOLADAS_DO_ITEM = 3;
+
+/**
+ * Itens esgotados voltam uma vez por varredura, com uma tentativa só, se a última espera venceu há
+ * mais de 15 min (no máximo 20 por varredura: custo limitado mesmo com entregas que falham sempre).
+ * Sem isto, uma entrega final esgotada ficaria com o histórico incompleto até alguém abri-la.
+ */
+const REABRIR_ESGOTADAS_APOS_MS = 15 * 60_000;
+const REABRIR_ESGOTADAS_LIMITE = 20;
+
 const fmt = (n: number) => n.toLocaleString("pt-BR");
+
+/**
+ * Erro do Postgres por causa do DADO (classes 22 e 23: valor inválido, como um caractere nulo num
+ * texto, ou restrição violada). Repetir não adianta: é falha do item, não do banco. Os demais erros
+ * de banco (conexão, lock) sobem e o laço repete.
+ */
+function erroDeDado(e: unknown): { codigo: string; mensagem: string } | null {
+  const codigo = (e as { code?: unknown })?.code;
+  if (typeof codigo !== "string" || !/^(22|23)/.test(codigo)) return null;
+  return { codigo, mensagem: (e as Error).message };
+}
 
 function pedidoRegressao(res: ResultadoLista): PedidoDetalhe {
   return { codigo: res.codigo, prioridade: 1, motivo: "regressao", regressaoEm: res.atualizadoMs ?? undefined };
@@ -152,6 +179,10 @@ export class Sincronizador {
   #paginasLidas = 0;
   #inicioDetalhesMs = 0;
   #detalhesFeitos = 0;
+  /** Só em memória: falhas seguidas do portal por item e quantos detalhes responderam até a última. */
+  readonly #falhasDoItem = new Map<string, { n: number; respostas: number }>();
+  /** Respostas da aplicação na rota de detalhe (200 ou 404): prova de que a ROTA DE DETALHE está de pé. */
+  #detalhesRespondidos = 0;
   #ultimoProgressoMs = 0;
   #filaTinhaItens = false;
   #avisouFuturo = false;
@@ -449,12 +480,23 @@ export class Sincronizador {
           const p = pedido(r);
           if (p) pedidos.push(p);
         } catch (e) {
-          // Um dado inválido isola o item. Falhas do banco devem repetir a página.
-          const codigo = (e as { code?: string }).code;
-          if (!codigo || !/^(22|23)/.test(codigo)) throw e;
+          // Um dado inválido isola o item (a savepoint desfaz só ele). Falhas do banco repetem a página.
+          const dado = erroDeDado(e);
+          if (!dado) throw e;
           resultados.push(null);
-          this.#log("gravacao", `item ignorado por erro ao gravar: ${(e as Error).message}`);
+          const codigo = codigoDoBruto(bruto);
+          this.#log("gravacao", `${codigo ?? "item sem código"}: ignorado, o banco recusou o dado (${dado.codigo}: ${dado.mensagem}); alerta aberto`);
+          if (codigo) {
+            // Savepoint própria: se nem o alerta gravar, a página segue (o log acima basta).
+            await tx
+              .savepoint((sp) => registrarAlerta(sp, `gravacao_lista:${codigo}`, "gravacao_recusada", { origem: "lista", erro: dado.mensagem, codigo_pg: dado.codigo }, codigo))
+              .catch((x: unknown) => this.#log("banco", `não consegui registrar o alerta: ${(x as Error).message}`));
+          }
         }
+      }
+      const gravados = resultados.filter((x): x is ResultadoLista => x !== null).map((x) => `gravacao_lista:${x.codigo}`);
+      if (gravados.length > 0) {
+        await tx`update alertas set resolvido_em = now() where chave = any(${tx.array(gravados)}) and resolvido_em is null`;
       }
       if (confirmadosNaLista.length > 0) {
         await tx`update fila_detalhes set regressao_atualizado_em = null
@@ -502,6 +544,8 @@ export class Sincronizador {
     const codigo = item.codigo_rastreio;
     try {
       const r = await this.#portal.obterResposta("detalhe", `${this.#o.prefixoDados}/entregas/${encodeURIComponent(codigo)}`, { aceitar404: true });
+      this.#falhasDoItem.delete(codigo);
+      this.#detalhesRespondidos++;
       await this.#antesDeGravar?.();
       if (r.status === 404) {
         // Só o 404 `nao_encontrado` chega aqui (portal.ts). Decide pelo ESTADO, não pelo motivo do
@@ -509,7 +553,11 @@ export class Sincronizador {
         if (await marcarAusenteSeCandidata(this.#sql, codigo)) {
           this.#log("reconciliacao", `${codigo} ausente no portal (404 do detalhe depois de uma varredura completa)`);
         } else {
-          this.#log("detalhes", `${codigo}: 404 (entrega não encontrada) no detalhe; não é candidata de uma varredura completa: só registrado`);
+          // Só uma varredura completa marca a ausência (trava contra ausência em massa). Antecipa a
+          // próxima, em vez de deixar a entrega como pendente por até 15 min. Só banco: a varredura
+          // em si segue as regras de sempre (falha → backoff, retomada no mesmo offset).
+          const antecipou = await this.#anteciparVarredura();
+          this.#log("detalhes", `${codigo}: 404 (entrega não encontrada) no detalhe, fora de uma varredura completa${antecipou ? "; a próxima varredura foi antecipada para confirmar a ausência" : "; a próxima varredura confirma"}`);
         }
         await this.#fila.concluir(item);
         return 0;
@@ -537,6 +585,7 @@ export class Sincronizador {
       }
       await this.#fila.concluir(item);
       this.#detalhesFeitos++;
+      await this.#sql`update alertas set resolvido_em = now() where chave = ${`gravacao_detalhe:${codigo}`} and resolvido_em is null`;
       if (g.regressaoConfirmada) this.#log("gravacao", `${codigo}: regressão de atualizado_em confirmada pelo detalhe; o portal vence (alerta aberto)`);
       for (const a of g.alertas.filter((x) => !x.startsWith("regressao:"))) this.#log("gravacao", `alerta de fidelidade: ${a}`);
       if (item.prioridade === 0) {
@@ -547,8 +596,19 @@ export class Sincronizador {
     } catch (e) {
       if (e instanceof ErroEncerrando || e instanceof ErroLockPerdido || e instanceof ErroConta || e instanceof ErroLoginBloqueado) throw e;
       if (e instanceof ErroPortal && FALHAS_DO_PORTAL.has(e.tipo)) {
+        if (FALHAS_QUE_PODEM_SER_DO_ITEM.has(e.tipo) && (await this.#falhaIsoladaDoItem(item, e.message))) return 0;
         await this.#fila.adiar(item, 5_000);
         throw e; // o portal está fora: o laço faz o backoff
+      }
+      const dado = erroDeDado(e);
+      if (dado) {
+        // O banco recusou o histórico (ex.: caractere nulo num texto). Sem isto o item voltaria à
+        // frente da fila a cada volta e travaria a sincronização inteira. Conta tentativa e esgota.
+        const esgotou = await this.#fila.falhar(item, `banco recusou o dado (${dado.codigo})`);
+        await registrarAlerta(this.#sql, `gravacao_detalhe:${codigo}`, "gravacao_recusada", { origem: "detalhe", erro: dado.mensagem, codigo_pg: dado.codigo }, codigo)
+          .catch((x: unknown) => this.#log("banco", `não consegui registrar o alerta: ${(x as Error).message}`));
+        this.#log("gravacao", `${codigo}: o banco recusou o histórico (${dado.codigo}: ${dado.mensagem}); alerta aberto${esgotou ? "; tentativas esgotadas" : "; nova tentativa mais tarde"}`);
+        return 0;
       }
       if (!(e instanceof ErroPortal)) throw e;
       const msg = e.message;
@@ -556,6 +616,26 @@ export class Sincronizador {
       this.#log("detalhes", `${codigo}: falha no detalhe (${msg})${esgotou ? "; tentativas esgotadas (reabre se a entrega mudar ou a interface pedir)" : "; nova tentativa mais tarde"}`);
       return 0;
     }
+  }
+
+  /**
+   * Um detalhe que falha sempre (500 só nesta entrega) seria adiado sem contar tentativa para sempre,
+   * gastando cota e segurando a carga e a reconciliação. Conta a falha como do item só quando OUTROS
+   * detalhes responderam desde a falha anterior deste item. A prova é só a rota de detalhe: com ela
+   * (ou o portal) fora, mesmo com a lista respondendo, o contador não anda e nada muda (adia e o
+   * laço faz o backoff); os itens não esgotam por uma queda da rota. Devolve `true` se tratou.
+   */
+  async #falhaIsoladaDoItem(item: ItemFila, msg: string): Promise<boolean> {
+    const codigo = item.codigo_rastreio;
+    const respostas = this.#detalhesRespondidos;
+    const anterior = this.#falhasDoItem.get(codigo);
+    const n = anterior && respostas > anterior.respostas ? anterior.n + 1 : anterior?.n ?? 1;
+    this.#falhasDoItem.set(codigo, { n, respostas });
+    if (n < FALHAS_ISOLADAS_DO_ITEM) return false;
+    this.#falhasDoItem.delete(codigo);
+    const esgotou = await this.#fila.falhar(item, `${msg} (${n} vezes seguidas só nesta entrega, com outros detalhes respondendo)`);
+    this.#log("detalhes", `${codigo}: o detalhe falhou ${n} vezes seguidas enquanto outros detalhes respondiam; conta como falha da entrega${esgotou ? "; tentativas esgotadas (reabre se a entrega mudar, na reconciliação ou se a interface pedir)" : "; nova tentativa mais tarde"}`);
+    return true;
   }
 
   async #progressoDetalhes(): Promise<void> {
@@ -598,6 +678,20 @@ export class Sincronizador {
    * carga inicial) ou se a interface pediu (`reconciliar_pedido_em` mais novo que o início da última).
    * Nunca enquanto a carga de históricos (fila 2–3) não terminou. Tudo no relógio do banco.
    */
+  /**
+   * Pede uma varredura (como o botão da interface) se não há uma em curso nem um pedido pendente e a
+   * última terminou há mais de 5 min: vários 404 seguidos geram no máximo uma varredura extra.
+   */
+  async #anteciparVarredura(): Promise<boolean> {
+    const r = await this.#sql`
+      update atividade_interface a set reconciliar_pedido_em = now()
+      from estado_coletor e
+      where a.id = 1 and e.id = 1 and e.varredura_etapa is null
+        and coalesce(a.reconciliar_pedido_em <= coalesce(e.varredura_iniciada_em, '-infinity'), true)
+        and coalesce(greatest(e.ultima_reconciliacao_em, e.varredura_descartada_em) < now() - interval '5 minutes', true)`;
+    return r.count > 0;
+  }
+
   async #talvezComecarVarredura(): Promise<boolean> {
     // O intervalo conta do fim da anterior, concluída OU descartada (varredura_descartada_em, 0004):
     // um descarte não faz outra varredura começar logo, nem depois de um reinício.
@@ -610,7 +704,7 @@ export class Sincronizador {
     if (!l || l.carga > 0) return false;
     if (!l.pedido && !l.vencida) return false;
     const motivo = l.pedido
-      ? "pedida pela interface"
+      ? "pedida pela interface ou por um 404 do detalhe"
       : l.desde_ms === null
         ? "primeira depois da carga inicial"
         : `a última terminou há ${duracao(Number(l.desde_ms))}`;
@@ -621,6 +715,11 @@ export class Sincronizador {
       where id = 1 returning varredura_id, varredura_iniciada_em`;
     this.#v = { ...novaVarredura(), etapa: "lendo", id: e!.varredura_id, iniciadaEm: e!.varredura_iniciada_em };
     this.#log("reconciliacao", `varredura ${this.#v.id} começando (${motivo}): lista inteira por -criado_em`);
+    const reabertos = await this.#fila.reabrirEsgotadas(REABRIR_ESGOTADAS_APOS_MS, REABRIR_ESGOTADAS_LIMITE);
+    if (reabertos.length > 0) {
+      this.#filaTinhaItens = true;
+      this.#log("reconciliacao", `varredura ${this.#v.id}: ${reabertos.length} histórico(s) esgotado(s) há mais de 15 min de volta à fila, com uma tentativa (${reabertos.slice(0, 5).join(", ")}${reabertos.length > 5 ? "…" : ""})`);
+    }
     return true;
   }
 
@@ -930,4 +1029,10 @@ export class Sincronizador {
     this.#avisouFuturo = maior > limite;
     void lidas;
   }
+}
+
+/** `codigo_rastreio` de um item bruto da lista, se for texto (para o alerta de um item recusado). */
+function codigoDoBruto(bruto: unknown): string | null {
+  const c = (bruto as { codigo_rastreio?: unknown } | null)?.codigo_rastreio;
+  return typeof c === "string" && c.length > 0 ? c.replaceAll("\u0000", "") : null;
 }
