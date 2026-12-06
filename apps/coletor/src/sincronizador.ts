@@ -10,8 +10,20 @@
  *   2. ciclo do incremental, quando vence (também durante a fase A, depois da primeira página);
  *   3. detalhes de mudanças vistas pelo incremental (fila, prioridade 1);
  *   4. próxima página da fase A;
- *   5. demais detalhes (fila, prioridades 2–4: não finais, finais, reconciliação).
+ *   5. demais detalhes (fila, prioridades 2–4: não finais, finais, reconciliação);
+ *   6. reconciliação (etapa 9): próxima página da varredura ou passo seguinte dela.
  * A fase A vem antes dos detalhes 2–4, para a lista ficar disponível enquanto a fila de históricos roda.
+ *
+ * Reconciliação (docs/plans/09-reconciliacao.md): a cada `reconciliacaoMs` desde o fim da anterior
+ * (ou quando a interface pede), depois da carga inicial e com a fila 2–3 vazia, uma varredura lê a
+ * lista inteira por `-criado_em` com estado próprio (`varredura_*`; nunca mexe em `marca_incremental`):
+ *   lendo       página a página; hash diferente com histórico pendente → detalhe (prioridade 4, sem
+ *               reabrir `esgotada`); página que falha é retomada no mesmo offset (também após reinício);
+ *               completa = todas as páginas + autoverificação (até 3 passadas complementares);
+ *   candidatas  relê o detalhe das não finais; não vistas desde o início (`visto_em`, relógio do banco)
+ *               → detalhe; 404 `nao_encontrado` marca ausente (trava: total 0 ou > 5% da base);
+ *   painel      logo depois de um ciclo do incremental: `/painel/resumo` × contagem local (I10).
+ * Descartada se passar de 30 min sem concluir.
  *
  * Princípio de paginação (docs/modelo/paginacao.md): offset em ordem DECRESCENTE de um campo que só
  * cresce. Fase A por `-criado_em` (nada existente é pulado; remoção acima do cursor e empates
@@ -25,7 +37,8 @@ import { enfileirar, Fila, type ItemFila, type OpcoesFila, type PedidoDetalhe } 
 import type { Log } from "./log.ts";
 import type { VigiaPortal } from "./mudanca.ts";
 import type { Portal } from "./portal.ts";
-import { gravarDaLista, gravarDetalhe, type ResultadoLista } from "./repositorio.ts";
+import { compararContagens, descreverDivergencia, mesmaDivergencia, type Divergencia } from "./contagem.ts";
+import { gravarDaLista, gravarDetalhe, marcarAusenteSeCandidata, type ResultadoLista } from "./repositorio.ts";
 import { proximoIntervalo, RITMO_PADRAO, type ConfigRitmo, type ModoRitmo } from "./politica-incremental.ts";
 import { duracao } from "./tempo.ts";
 
@@ -52,6 +65,10 @@ export interface OpcoesSincronizador {
   /** Passadas complementares da fase A enquanto faltar entrega (empates instáveis, remoções). Padrão 3. */
   maxComplementares?: number;
   fila?: OpcoesFila;
+  /** Intervalo entre varreduras de reconciliação, do fim de uma ao início da outra. `null` desliga. Padrão 15 min. */
+  reconciliacaoMs?: number | null;
+  /** Varredura que passa disto sem concluir é descartada. Padrão 30 min. */
+  reconciliacaoMaxMs?: number;
   /** Detector de mudança técnica: sinal de contrato e "normal" das rotas de dados. */
   vigia?: VigiaPortal;
   antesDeGravar?: () => Promise<void>;
@@ -67,6 +84,35 @@ interface EstadoCarga {
   marca: number | null;
 }
 
+type EtapaVarredura = "lendo" | "candidatas" | "painel";
+
+/** Estado da varredura de reconciliação: colunas `varredura_*` de `estado_coletor` + contadores do log. */
+interface EstadoVarredura {
+  etapa: EtapaVarredura | null;
+  id: number;
+  offset: number;
+  totalInicial: number | null;
+  passadas: number;
+  /** Início da última varredura (relógio do banco); mantido depois que ela termina. */
+  iniciadaEm: Date | null;
+  // Só em memória (um reinício no meio zera; o resumo usa o que se sabe):
+  divergencias: number;
+  candidatas: number;
+  naoFinais: number;
+  completa: boolean;
+  viuTotalZero: boolean;
+}
+
+function novaVarredura(): EstadoVarredura {
+  return {
+    etapa: null, id: 0, offset: 0, totalInicial: null, passadas: 0, iniciadaEm: null,
+    divergencias: 0, candidatas: 0, naoFinais: 0, completa: false, viuTotalZero: false,
+  };
+}
+
+/** Fração da base acima da qual as candidatas a ausente são suspeitas (nenhuma é marcada). */
+const TRAVA_AUSENCIA = 0.05;
+
 /** Erros do portal inteiro (não do item): adiam o item sem contar tentativa e sobem para o laço. */
 const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca", "http_5xx"]);
 
@@ -81,7 +127,8 @@ export class Sincronizador {
   readonly #portal: Portal;
   readonly #log: Log;
   readonly #fila: Fila;
-  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "ritmo" | "incrementalMs" | "vigia" | "antesDeGravar">>;
+  readonly #o: Required<Omit<OpcoesSincronizador, "fila" | "modo" | "ritmo" | "incrementalMs" | "vigia" | "antesDeGravar" | "reconciliacaoMs">>;
+  readonly #reconciliacaoMs: number | null;
   readonly #antesDeGravar: (() => Promise<void>) | undefined;
   readonly #vigia: VigiaPortal | undefined;
   readonly #modo: ModoRitmo;
@@ -108,6 +155,9 @@ export class Sincronizador {
   #avisouFuturo = false;
   #complementares = 0;
   #vaziaAvisada = 0;
+  #v: EstadoVarredura = novaVarredura();
+  /** Descarte (30 min sem concluir): a próxima espera o intervalo a partir daqui (só em memória). */
+  #descartadaEmMs = 0;
 
   constructor(sql: Conexao, portal: Portal, log: Log, aoConcluirCarga: () => void, opcoes: OpcoesSincronizador = {}) {
     this.#sql = sql;
@@ -127,7 +177,9 @@ export class Sincronizador {
       progressoMs: opcoes.progressoMs ?? 10_000,
       ociosoMaxMs: opcoes.ociosoMaxMs ?? 2_000,
       maxComplementares: opcoes.maxComplementares ?? 3,
+      reconciliacaoMaxMs: opcoes.reconciliacaoMaxMs ?? 1_800_000,
     };
+    this.#reconciliacaoMs = opcoes.reconciliacaoMs === undefined ? 900_000 : opcoes.reconciliacaoMs;
     this.#porPagina = this.#o.porPagina;
   }
 
@@ -151,10 +203,27 @@ export class Sincronizador {
         fase_a_passadas_complementares: number;
         varredura_id: number;
         marca_incremental: Date | null;
+        varredura_etapa: EtapaVarredura | null;
+        varredura_offset: number | null;
+        varredura_total_inicial: number | null;
+        varredura_passadas_complementares: number;
+        varredura_iniciada_em: Date | null;
       }[]
     >`select fase_a_concluida, fase_a_offset, fase_a_total_inicial, fase_a_iniciada_em, fase_a_complementar, fase_a_passadas_complementares,
-        varredura_id, marca_incremental from estado_coletor where id = 1`;
+        varredura_id, marca_incremental, varredura_etapa, varredura_offset, varredura_total_inicial,
+        varredura_passadas_complementares, varredura_iniciada_em
+      from estado_coletor where id = 1`;
     if (!l) return;
+    this.#v = {
+      ...novaVarredura(),
+      etapa: l.fase_a_concluida ? l.varredura_etapa : null,
+      id: l.varredura_id,
+      offset: l.varredura_offset ?? 0,
+      totalInicial: l.varredura_total_inicial,
+      passadas: l.varredura_passadas_complementares,
+      iniciadaEm: l.varredura_iniciada_em,
+      completa: l.varredura_etapa === "candidatas",
+    };
     this.#complementares = l.fase_a_passadas_complementares;
     this.#c = {
       concluida: l.fase_a_concluida,
@@ -167,6 +236,29 @@ export class Sincronizador {
     };
     if (l.fase_a_concluida) this.#log("carga", "carga inicial já concluída: seguindo com o incremental e a fila");
     else if (l.fase_a_iniciada_em) this.#log("carga", `retomando a carga inicial no offset ${fmt(l.fase_a_offset)} (varredura ${l.varredura_id})`);
+    await this.#limparAlertasDeOrdem();
+    if (this.#v.etapa) {
+      this.#log("reconciliacao", `retomando a varredura ${this.#v.id} (etapa ${this.#v.etapa}${this.#v.etapa === "lendo" ? `, offset ${fmt(this.#v.offset)}` : ""})`);
+    }
+  }
+
+  /**
+   * Regra de ordem do histórico (decisão do candidato): a ordem é nossa, não alerta. Resolve os alertas
+   * `historico_ordem` (não existem mais) e os `historico_reescrito` abertos pela regra antiga (sem
+   * `criterio: "evento_sumiu"`): eles não podem ser reavaliados sem o histórico de então, e a regra
+   * antiga alertava reordenação e inserção no meio (os 33 do banco real eram da inversão).
+   */
+  async #limparAlertasDeOrdem(): Promise<void> {
+    const r = await this.#sql<{ tipo: string; n: number }[]>`
+      with resolvidos as (
+        update alertas set resolvido_em = now()
+        where resolvido_em is null and (tipo = 'historico_ordem'
+          or (tipo = 'historico_reescrito' and coalesce(detalhes ->> 'criterio', '') <> 'evento_sumiu'))
+        returning tipo)
+      select tipo, count(*) as n from resolvidos group by tipo`;
+    for (const { tipo, n } of r) {
+      this.#log("gravacao", `${n} alerta(s) ${tipo} da regra antiga resolvido(s): a ordem do histórico é nossa; reescrita = evento que sumiu`);
+    }
   }
 
   /** Uma unidade de trabalho. Devolve quantos ms esperar antes do próximo passo (0 = há mais). */
@@ -181,6 +273,8 @@ export class Sincronizador {
         this.#ultimoCicloEm = Date.now();
         this.#sorteio = Math.random();
       }
+      // I10: o painel é lido logo depois de um ciclo, para a contagem local estar o mais fresca possível.
+      if (this.#v.etapa === "painel") await this.#conferirPainel();
       return 0;
     }
     item = await this.#fila.proximo(1, 1);
@@ -191,6 +285,7 @@ export class Sincronizador {
     }
     item = await this.#fila.proximo(2, 4);
     if (item) return this.#detalhe(item);
+    if (await this.#reconciliacao()) return 0;
 
     // Ocioso: avisa uma vez que a fila esvaziou e espera o que vencer primeiro.
     const { pendentes, esgotadas } = await this.#fila.contar();
@@ -222,27 +317,17 @@ export class Sincronizador {
       this.#log("carga", `carga inicial começando (varredura ${this.#c.varreduraId}): lista por -criado_em, ${this.#o.porPagina} por página`);
     }
     if (this.#inicioCargaMs === 0) this.#inicioCargaMs = Date.now();
-    const pp = this.#porPagina;
-    const pagina = Math.floor(this.#c.offset / pp) + 1;
-    const r = await this.#portal.obterResposta("lista", `${this.#o.prefixoDados}/entregas?ordenar=-criado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}`);
-    await this.#antesDeGravar?.();
-    const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
-    this.#porPagina = env.por_pagina;
-    const inicioPagina = (pagina - 1) * env.por_pagina;
-    // Se o por_pagina mudou e o offset ficou no meio de uma página, os já lidos são relidos (o upsert é idempotente).
-    const itens = env.itens;
-
-    const totalInicial = this.#c.offset === 0 ? env.total : this.#c.totalInicial ?? env.total;
-    const iniciadaEm = this.#c.iniciadaEm ?? new Date(r.dataPortalMs ?? r.recebidaEmMs);
-    const marca = this.#c.marca ?? iniciadaEm.getTime();
-    const resultados = await this.#gravarPagina(itens, this.#c.varreduraId, (res) =>
+    const { r, env, pagina, resultados, novoOffset } = await this.#lerPaginaCriadoEm(this.#c.offset, this.#c.varreduraId, (res) =>
       res.regressao
         ? pedidoRegressao(res)
         : res.pendente
           ? { codigo: res.codigo, prioridade: res.final ? 3 : 2, ordem: -(res.criadoMs ?? 0) / 1000, motivo: "carga" }
           : null,
     );
-    const novoOffset = Math.max(this.#c.offset, inicioPagina + itens.length);
+    const itens = env.itens;
+    const totalInicial = this.#c.offset === 0 ? env.total : this.#c.totalInicial ?? env.total;
+    const iniciadaEm = this.#c.iniciadaEm ?? new Date(r.dataPortalMs ?? r.recebidaEmMs);
+    const marca = this.#c.marca ?? iniciadaEm.getTime();
     await this.#sql`
       update estado_coletor set fase_a_offset = ${novoOffset}, fase_a_total_inicial = ${totalInicial},
         fase_a_iniciada_em = ${iniciadaEm}, marca_incremental = ${new Date(marca)},
@@ -310,11 +395,38 @@ export class Sincronizador {
     this.#aoConcluirCarga();
   }
 
-  /** Grava os itens de uma página numa transação (uma savepoint por item) e enfileira os detalhes. */
+  /**
+   * Lê e grava UMA página da lista por `-criado_em` a partir de `offset`, com `visto_varredura =
+   * varreduraId` (fase A e varredura de reconciliação). Não mexe em estado nenhum: quem chama grava o
+   * próprio offset. Se o `por_pagina` mudou e o offset ficou no meio de uma página, os já lidos são
+   * relidos (o upsert é idempotente).
+   */
+  async #lerPaginaCriadoEm(
+    offset: number,
+    varreduraId: number,
+    pedido: (r: ResultadoLista) => PedidoDetalhe | null,
+    opcoesFila?: { reabrirEsgotada?: boolean },
+  ) {
+    const pagina = Math.floor(offset / this.#porPagina) + 1;
+    const r = await this.#portal.obterResposta("lista", `${this.#o.prefixoDados}/entregas?ordenar=-criado_em&por_pagina=${this.#o.porPagina}&pagina=${pagina}`);
+    await this.#antesDeGravar?.();
+    const env = await this.#portal.validar("lista", r.corpo, ListaEntregasBruta);
+    this.#porPagina = env.por_pagina;
+    const inicioPagina = (pagina - 1) * env.por_pagina;
+    const resultados = await this.#gravarPagina(env.itens, varreduraId, pedido, opcoesFila);
+    const novoOffset = Math.max(offset, inicioPagina + env.itens.length);
+    return { r, env, pagina, resultados, novoOffset, fim: env.itens.length === 0 || novoOffset >= env.total };
+  }
+
+  /**
+   * Grava os itens de uma página numa transação (uma savepoint por item) e enfileira os detalhes.
+   * `reabrirEsgotada: false` vale para os pedidos de prioridade 2–4 (os urgentes sempre reabrem).
+   */
   async #gravarPagina(
     itens: unknown[],
     varreduraId: number | null,
     pedido: (r: ResultadoLista) => PedidoDetalhe | null,
+    { reabrirEsgotada = true }: { reabrirEsgotada?: boolean } = {},
   ): Promise<(ResultadoLista | null)[]> {
     const resultados: (ResultadoLista | null)[] = [];
     await this.#sql.begin(async (tx) => {
@@ -329,6 +441,7 @@ export class Sincronizador {
             continue;
           }
           if (r.formatoInesperado) this.#log("gravacao", `${r.codigo}: formato inesperado em ${(await this.#camposInvalidos(tx, r.codigo)).join(", ")} (bruto guardado)`);
+          if (r.reapareceu) this.#log("reconciliacao", `${r.codigo} reapareceu no portal (lista): marca de ausente removida`);
           if (r.regressao) this.#log("gravacao", `${r.codigo}: atualizado_em regrediu na lista; o detalhe vai confirmar`);
           else if (r.atualizadoMs !== null) confirmadosNaLista.push(r.codigo);
           const p = pedido(r);
@@ -345,7 +458,11 @@ export class Sincronizador {
         await tx`update fila_detalhes set regressao_atualizado_em = null
           where regressao_atualizado_em is not null and codigo_rastreio in ${tx(confirmadosNaLista)}`;
       }
-      await enfileirar(tx, pedidos);
+      if (reabrirEsgotada) await enfileirar(tx, pedidos);
+      else {
+        await enfileirar(tx, pedidos.filter((p) => p.prioridade <= 1));
+        await enfileirar(tx, pedidos.filter((p) => p.prioridade > 1), { reabrirEsgotada: false });
+      }
     });
     await this.#avaliarContrato(resultados).catch(() => {});
     return resultados;
@@ -385,12 +502,25 @@ export class Sincronizador {
       const r = await this.#portal.obterResposta("detalhe", `${this.#o.prefixoDados}/entregas/${encodeURIComponent(codigo)}`, { aceitar404: true });
       await this.#antesDeGravar?.();
       if (r.status === 404) {
-        // Candidata a ausente: só a reconciliação (varredura completa sem erro + 404) a marca.
-        this.#log("detalhes", `${codigo}: 404 no detalhe; candidata a ausente (a reconciliação decide)`);
+        // Só o 404 `nao_encontrado` chega aqui (portal.ts). Decide pelo ESTADO, não pelo motivo do
+        // item: marca ausente só se a entrega é candidata da varredura completa em curso.
+        if (await marcarAusenteSeCandidata(this.#sql, codigo)) {
+          this.#log("reconciliacao", `${codigo} ausente no portal (404 do detalhe depois de uma varredura completa)`);
+        } else {
+          this.#log("detalhes", `${codigo}: 404 (entrega não encontrada) no detalhe; não é candidata de uma varredura completa: só registrado`);
+        }
         await this.#fila.concluir(item);
         return 0;
       }
-      const g = await gravarDetalhe(this.#sql, r.corpo, { codigoEsperado: codigo, regressaoEm: item.regressao_atualizado_em });
+      const g = await gravarDetalhe(this.#sql, r.corpo, {
+        codigoEsperado: codigo,
+        regressaoEm: item.regressao_atualizado_em,
+        varreduraId: this.#v.etapa === "candidatas" ? this.#v.id : null,
+      });
+      if (g.reapareceu) this.#log("reconciliacao", `${codigo} reapareceu no portal (detalhe 200): marca de ausente removida`);
+      if (g.ordemRecebida !== "cronologica" && g.ocorrencias > 0) {
+        this.#log("gravacao", `${codigo}: histórico recebido fora da ordem cronológica (${g.ordemRecebida === "invertida" ? "invertido" : "misturado"}); guardado em ordem`);
+      }
       await this.#vigia?.normal("detalhe").catch(() => {});
       if (g.pendente) {
         await this.#fila.adiar(item, 5_000);
@@ -425,6 +555,262 @@ export class Sincronizador {
     const ritmo = this.#detalhesFeitos / Math.max(1, (agora - this.#inicioDetalhesMs) / 1000);
     const eta = pendentes > 0 && ritmo > 0 ? `; ~${duracao((pendentes / ritmo) * 1000)} restantes` : "";
     this.#log("detalhes", `${fmt(this.#detalhesFeitos)} históricos buscados (${ritmo.toFixed(1).replace(".", ",")}/s); na fila: ${fmt(pendentes)}${eta}`);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Reconciliação (etapa 9)
+  // -------------------------------------------------------------------------------------------
+
+  /** Um passo da reconciliação, se houver. Devolve `true` se fez trabalho (o laço segue sem esperar). */
+  async #reconciliacao(): Promise<boolean> {
+    if (!this.#c.concluida || this.#reconciliacaoMs === null) return false;
+    const v = this.#v;
+    if (v.etapa !== null && v.iniciadaEm && Date.now() - v.iniciadaEm.getTime() > this.#o.reconciliacaoMaxMs) {
+      await this.#descartarVarredura();
+      return true;
+    }
+    switch (v.etapa) {
+      case null:
+        return this.#talvezComecarVarredura();
+      case "lendo":
+        await this.#paginaVarredura();
+        return true;
+      case "candidatas":
+        return this.#conferirCandidatas();
+      case "painel":
+        return false; // espera o próximo ciclo do incremental (ver passo())
+    }
+  }
+
+  /**
+   * Começa uma varredura se venceu o intervalo (desde o fim da anterior; a primeira, logo depois da
+   * carga inicial) ou se a interface pediu (`reconciliar_pedido_em` mais novo que o início da última).
+   * Nunca enquanto a carga de históricos (fila 2–3) não terminou. Tudo no relógio do banco.
+   */
+  async #talvezComecarVarredura(): Promise<boolean> {
+    const [l] = await this.#sql<{ pedido: boolean; vencida: boolean; desde_ms: number | null; carga: number }[]>`
+      select coalesce(a.reconciliar_pedido_em > coalesce(e.varredura_iniciada_em, '-infinity'), false) as pedido,
+        e.ultima_reconciliacao_em is null or now() >= e.ultima_reconciliacao_em + ${this.#reconciliacaoMs} * interval '1 millisecond' as vencida,
+        extract(epoch from now() - e.ultima_reconciliacao_em) * 1000 as desde_ms,
+        (select count(*) from fila_detalhes where estado = 'pendente' and prioridade between 2 and 3) as carga
+      from estado_coletor e cross join atividade_interface a where e.id = 1 and a.id = 1`;
+    if (!l || l.carga > 0) return false;
+    const descartadaRecente = this.#descartadaEmMs > 0 && Date.now() - this.#descartadaEmMs < (this.#reconciliacaoMs as number);
+    if (!l.pedido && (!l.vencida || descartadaRecente)) return false;
+    const motivo = l.pedido
+      ? "pedida pela interface"
+      : l.desde_ms === null
+        ? "primeira depois da carga inicial"
+        : `a última terminou há ${duracao(Number(l.desde_ms))}`;
+    const [e] = await this.#sql<{ varredura_id: number; varredura_iniciada_em: Date }[]>`
+      update estado_coletor set varredura_id = varredura_id + 1, varredura_offset = 0, varredura_iniciada_em = now(),
+        varredura_etapa = 'lendo', varredura_total_inicial = null, varredura_passadas_complementares = 0,
+        varredura_teve_erro = false, atualizado_em = now()
+      where id = 1 returning varredura_id, varredura_iniciada_em`;
+    this.#v = { ...novaVarredura(), etapa: "lendo", id: e!.varredura_id, iniciadaEm: e!.varredura_iniciada_em };
+    this.#descartadaEmMs = 0;
+    this.#log("reconciliacao", `varredura ${this.#v.id} começando (${motivo}): lista inteira por -criado_em`);
+    return true;
+  }
+
+  /** Uma página da varredura. Uma falha sobe para o laço (backoff) e o mesmo offset é relido depois. */
+  async #paginaVarredura(): Promise<void> {
+    const v = this.#v;
+    const { env, resultados, novoOffset, fim } = await this.#lerPaginaCriadoEm(
+      v.offset,
+      v.id,
+      (res) =>
+        res.regressao
+          ? pedidoRegressao(res)
+          : res.pendente
+            ? { codigo: res.codigo, prioridade: 4, ordem: -(res.criadoMs ?? 0) / 1000, motivo: "reconciliacao" }
+            : null,
+      { reabrirEsgotada: false },
+    );
+    const totalInicial = v.offset === 0 ? env.total : v.totalInicial ?? env.total;
+    await this.#sql`
+      update estado_coletor set varredura_offset = ${novoOffset}, varredura_total_inicial = ${totalInicial}, atualizado_em = now()
+      where id = 1`;
+    v.offset = novoOffset;
+    v.totalInicial = totalInicial;
+    if (env.total === 0) v.viuTotalZero = true;
+    for (const r of resultados) {
+      if (!r) continue;
+      if (r.nova) this.#log("reconciliacao", `${r.codigo} encontrada pela varredura (não vista antes): gravada`);
+      else if (r.mudou) {
+        v.divergencias++;
+        this.#log("reconciliacao", `${r.codigo}: campos diferentes na lista (hash); ${r.pendente ? "histórico na fila" : "corrigida"}`);
+      }
+      if (r.pendente) this.#filaTinhaItens = true;
+    }
+    if (fim) await this.#autoverificarVarredura(env.total);
+  }
+
+  /** Completa = códigos distintos vistos ≥ `total` do início da passada (até 3 passadas complementares). */
+  async #autoverificarVarredura(totalFinal: number): Promise<void> {
+    const v = this.#v;
+    const [l] = await this.#sql<{ n: number }[]>`select count(*) as n from entregas where visto_varredura = ${v.id}`;
+    const vistos = l!.n;
+    const esperado = v.totalInicial ?? totalFinal;
+    if (vistos >= esperado) return this.#fimDaLeitura(true);
+    if (v.passadas < this.#o.maxComplementares) {
+      v.passadas++;
+      await this.#sql`
+        update estado_coletor set varredura_offset = 0, varredura_total_inicial = null,
+          varredura_passadas_complementares = ${v.passadas}, atualizado_em = now() where id = 1`;
+      v.offset = 0;
+      v.totalInicial = null;
+      this.#log("reconciliacao", `varredura ${v.id}: ${fmt(vistos)} de ${fmt(esperado)} vistas; passada complementar ${v.passadas}/${this.#o.maxComplementares}`);
+      return;
+    }
+    this.#log("reconciliacao", `varredura ${v.id} incompleta: ${fmt(vistos)} de ${fmt(esperado)} vistas depois de ${v.passadas} passadas complementares; nenhuma ausência será marcada`);
+    return this.#fimDaLeitura(false);
+  }
+
+  /**
+   * Fim da leitura: relê o detalhe das não finais (única forma de ver uma ocorrência inserida no meio
+   * do histórico) e, se a leitura foi completa, escolhe as candidatas a ausente.
+   */
+  async #fimDaLeitura(completa: boolean): Promise<void> {
+    const v = this.#v;
+    v.completa = completa;
+    const naoFinais = await this.#sql<{ codigo_rastreio: string }[]>`
+      select codigo_rastreio from entregas
+      where not ausente_no_portal and (status is null or status not in ('entregue', 'devolvida', 'cancelada'))`;
+    v.naoFinais = naoFinais.length;
+    await this.#fila.enfileirar(
+      naoFinais.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "reconciliacao" })),
+      { reabrirEsgotada: false },
+    );
+    if (naoFinais.length > 0) this.#filaTinhaItens = true;
+
+    let etapa: EtapaVarredura = "painel";
+    if (completa) {
+      const candidatas = await this.#sql<{ codigo_rastreio: string }[]>`
+        select e.codigo_rastreio from entregas e, estado_coletor s
+        where s.id = 1 and not e.ausente_no_portal and e.visto_em < s.varredura_iniciada_em`;
+      const [{ base }] = await this.#sql<{ base: number }[]>`select count(*) as base from entregas where not ausente_no_portal`;
+      v.candidatas = candidatas.length;
+      const totalZero = v.viuTotalZero || v.totalInicial === 0;
+      if (candidatas.length > 0 && (totalZero || candidatas.length > base * TRAVA_AUSENCIA)) {
+        // Trava contra ausência em massa (ex.: lista vazia em manutenção): não marca nenhuma.
+        await registrarAlerta(this.#sql, "varredura_suspeita", "varredura_suspeita", {
+          varredura: v.id, candidatas: candidatas.length, base, total: v.totalInicial,
+        });
+        this.#log(
+          "reconciliacao",
+          `varredura ${v.id} suspeita: ${fmt(candidatas.length)} de ${fmt(base)} entregas não vistas${totalZero ? " (a lista respondeu total 0)" : ""}; ` +
+            `nenhuma marcada como ausente (alerta aberto)`,
+        );
+      } else {
+        await this.#sql`update alertas set resolvido_em = now() where chave = 'varredura_suspeita' and resolvido_em is null`;
+        if (candidatas.length > 0) {
+          await this.#fila.enfileirar(candidatas.map((x) => ({ codigo: x.codigo_rastreio, prioridade: 4, motivo: "ausencia" })));
+          this.#filaTinhaItens = true;
+          this.#log("reconciliacao", `varredura ${v.id}: ${candidatas.length} candidata(s) a ausente (não vistas nesta varredura); confirmando pelo detalhe`);
+          etapa = "candidatas";
+        }
+      }
+    }
+    await this.#definirEtapa(etapa);
+  }
+
+  /** Espera os detalhes das candidatas (pendentes na fila); então passa ao painel. */
+  async #conferirCandidatas(): Promise<boolean> {
+    const [l] = await this.#sql<{ n: number }[]>`
+      select count(*) as n from entregas e join fila_detalhes f using (codigo_rastreio), estado_coletor s
+      where s.id = 1 and f.estado = 'pendente' and not e.ausente_no_portal and e.visto_em < s.varredura_iniciada_em`;
+    if (l!.n > 0) return false;
+    await this.#definirEtapa("painel");
+    return true;
+  }
+
+  async #definirEtapa(etapa: EtapaVarredura): Promise<void> {
+    await this.#sql`update estado_coletor set varredura_etapa = ${etapa}, atualizado_em = now() where id = 1`;
+    this.#v.etapa = etapa;
+  }
+
+  /**
+   * I10: `por_status` do painel × contagem local das não ausentes (status nulo à parte). O alerta
+   * `contagem_divergente` exige a mesma divergência em 2 varreduras seguidas; igualdade resolve.
+   */
+  async #conferirPainel(): Promise<void> {
+    const portal = await this.#portal.painelPorStatus(this.#o.prefixoDados);
+    await this.#antesDeGravar?.();
+    const linhas = await this.#sql<{ status: string | null; n: number }[]>`
+      select status, count(*) as n from entregas where not ausente_no_portal group by status`;
+    const local: Record<string, number> = {};
+    let semStatus = 0;
+    for (const x of linhas) {
+      if (x.status === null) semStatus = x.n;
+      else local[x.status] = x.n;
+    }
+    const div = compararContagens(local, portal);
+    const confere = Object.keys(div).length === 0;
+    const [e] = await this.#sql<{ contagem_divergencia_anterior: Divergencia | null; contagem_divergente_ciclos: number }[]>`
+      select contagem_divergencia_anterior, contagem_divergente_ciclos from estado_coletor where id = 1`;
+    const ciclos = confere ? 0 : mesmaDivergencia(div, e!.contagem_divergencia_anterior) ? e!.contagem_divergente_ciclos + 1 : 1;
+    await this.#sql`
+      update estado_coletor set painel_por_status = ${this.#sql.json(portal)}, contagem_divergente_ciclos = ${ciclos},
+        contagem_divergencia_anterior = ${confere ? null : this.#sql.json(div)}, atualizado_em = now()
+      where id = 1`;
+    const texto = descreverDivergencia(div, local, portal);
+    const nulos = semStatus > 0 ? ` (${fmt(semStatus)} sem status válido, fora da conta)` : "";
+    if (confere) {
+      await this.#sql`update alertas set resolvido_em = now() where chave = 'contagem_divergente' and resolvido_em is null`;
+    } else if (ciclos >= 2) {
+      await registrarAlerta(this.#sql, "contagem_divergente", "contagem_divergente", { divergencia: div, local, portal, sem_status: semStatus, varreduras: ciclos });
+      this.#log("reconciliacao", `contagem diferente do painel pela ${ciclos}ª varredura seguida: ${texto} (nossa × portal)${nulos}; alerta aberto`);
+    } else {
+      this.#log("reconciliacao", `contagem diferente do painel: ${texto} (nossa × portal)${nulos}; confere de novo na próxima varredura`);
+    }
+    await this.#concluirVarredura(confere);
+  }
+
+  async #concluirVarredura(painelConfere: boolean | null): Promise<void> {
+    const v = this.#v;
+    const [l] = await this.#sql<{ entregas: number; marcadas: number; duracao_ms: number }[]>`
+      select (select count(*) from entregas where visto_varredura = s.varredura_id) as entregas,
+        (select count(*) from entregas where ausente_desde >= s.varredura_iniciada_em) as marcadas,
+        extract(epoch from now() - s.varredura_iniciada_em) * 1000 as duracao_ms
+      from estado_coletor s where s.id = 1`;
+    const duracaoMs = Number(l!.duracao_ms);
+    const resumo = {
+      varredura: v.id,
+      completa: v.completa,
+      entregas: l!.entregas,
+      divergencias: v.divergencias,
+      candidatas: v.candidatas,
+      ausentes_marcadas: l!.marcadas,
+      nao_finais_releitura: v.naoFinais,
+      painel_confere: painelConfere,
+      duracao_s: Math.round(duracaoMs / 1000),
+    };
+    await this.#sql`
+      update estado_coletor set varredura_etapa = null, ultima_reconciliacao_em = now(),
+        ultima_reconciliacao_resumo = ${this.#sql.json(resumo)}, atualizado_em = now()
+      where id = 1`;
+    v.etapa = null;
+    this.#log(
+      "reconciliacao",
+      `varredura ${v.id} concluída em ${duracao(duracaoMs)}: ${fmt(resumo.entregas)} entregas, ${resumo.divergencias} divergência(s); ` +
+        `${resumo.candidatas} candidata(s) a ausente${resumo.ausentes_marcadas ? ` (${resumo.ausentes_marcadas} marcada(s))` : ""}; ` +
+        `${resumo.nao_finais_releitura} não finais na fila para releitura; painel ${painelConfere === null ? "não lido" : painelConfere ? "confere" : "diverge"}` +
+        (v.completa ? "" : " (leitura incompleta)"),
+    );
+  }
+
+  /** Mais de 30 min sem concluir: descarta (sem marcar nada); a próxima espera o intervalo. */
+  async #descartarVarredura(): Promise<void> {
+    const v = this.#v;
+    await this.#sql`update estado_coletor set varredura_etapa = null, atualizado_em = now() where id = 1`;
+    v.etapa = null;
+    this.#descartadaEmMs = Date.now();
+    this.#log(
+      "reconciliacao",
+      `varredura ${v.id} descartada: ${duracao(Date.now() - (v.iniciadaEm?.getTime() ?? Date.now()))} sem concluir (portal instável?); ` +
+        `nenhuma ausência marcada; a próxima em ${duracao(this.#reconciliacaoMs as number)}`,
+    );
   }
 
   // -------------------------------------------------------------------------------------------

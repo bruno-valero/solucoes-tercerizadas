@@ -5,7 +5,7 @@
  * - 403 → `ErroConta` (conta encerrada ou não liberada barrando a rota; hipótese, nunca observado);
  * - 2xx validado com Zod: envelope fora do contrato → `ErroPortal` "envelope" e rota "falhando".
  */
-import { ContaEstado } from "@rotacerta/contratos";
+import { ContaEstado, PainelResumo } from "@rotacerta/contratos";
 import { codigoErro, ErroConta, ErroPortal } from "./erros.ts";
 import type { ClientePortal, RespostaPortal } from "./http.ts";
 import { ehRotaInexistente, type VigiaPortal } from "./mudanca.ts";
@@ -30,6 +30,8 @@ export interface EstadoConta {
   /** `true` se a resposta não passou no schema completo (só `liberado`/`encerrado` foram aproveitados). */
   formatoInesperado: boolean;
 }
+
+const SOMENTE_POR_STATUS = PainelResumo.pick({ por_status: true });
 
 export class Portal {
   readonly #cliente: ClientePortal;
@@ -56,8 +58,10 @@ export class Portal {
   }
 
   /**
-   * GET autenticado com o relógio do portal (`Date`). `aceitar404`: devolve o 404 em vez de lançar
-   * (o detalhe de uma entrega que sumiu).
+   * GET autenticado com o relógio do portal (`Date`). `aceitar404`: devolve o 404 da APLICAÇÃO para
+   * entrega inexistente (`{"erro": "nao_encontrado"}`) em vez de lançar: é o único 404 que a
+   * reconciliação aceita como prova de ausência. `{"detail": "Not Found"}` é mudança técnica; 404 em
+   * HTML, sem corpo ou com outro código é uma falha comum (`ErroPortal` "http").
    */
   async obterResposta(rota: RotaSaude, caminho: string, { aceitar404 = false } = {}): Promise<RespostaPortal> {
     for (let tentativa = 1; ; tentativa++) {
@@ -80,7 +84,7 @@ export class Portal {
       if (r.status === 400 && codigo === "cliente_nao_suportado") {
         throw new ErroPortal(rota, "mudanca", `${rota}: 400 cliente_nao_suportado (o X-RC-Client pode ter mudado)`, 400);
       }
-      if (r.status === 404 && aceitar404) return r;
+      if (r.status === 404 && aceitar404 && codigo === "nao_encontrado") return r;
       if (r.status !== 200) throw new ErroPortal(rota, "http", `${rota}: resposta ${r.status} ${codigo}`.trim(), r.status);
       return r;
     }
@@ -89,6 +93,17 @@ export class Portal {
   /** GET autenticado validado com um schema; envelope fora do contrato vira falha da rota. */
   async obterValidado<T>(rota: RotaSaude, caminho: string, esquema: Esquema<T>): Promise<T> {
     return this.validar(rota, await this.obter(rota, caminho), esquema);
+  }
+
+  /**
+   * `GET {prefixo}/painel/resumo`, só `por_status` (I10): o resto do painel deriva das entregas e não
+   * é guardado. Tolerante: um campo novo ou mudado fora de `por_status` não derruba a conferência.
+   */
+  async painelPorStatus(prefixo: string): Promise<Record<string, number>> {
+    const corpo = await this.obter("painel", `${prefixo}/painel/resumo`);
+    const { por_status } = await this.validar("painel", corpo, SOMENTE_POR_STATUS);
+    await this.#vigia?.normal("painel").catch(() => {});
+    return por_status;
   }
 
   /** Valida um corpo já obtido; envelope fora do contrato vira falha da rota. */

@@ -11,10 +11,15 @@
  *   item volta correto. Um item nunca derruba a página (cada um numa savepoint);
  * - `sincronizado_em = now()` SÓ quando muda algo visível (hash, histórico, `historico_pendente`,
  *   `formato_inesperado`, `ausente_no_portal`); `visto_em` (e `visto_varredura`) sempre;
- * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista ≠ última guardada;
+ * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista fora do histórico guardado;
  * - `atualizado_em` que regride na lista NÃO é aplicado: pede-se o detalhe (prioridade 1). Se o detalhe
  *   confirmar, o portal vence (o detalhe é aplicado como estado) e o log e um alerta registram;
- * - histórico substituído por inteiro, na mesma transação da entrega.
+ * - histórico substituído por inteiro, na mesma transação da entrega, SEMPRE em ordem cronológica
+ *   (`ordenarHistorico`: a ordem é nossa; receber fora de ordem é só log e contador, nunca alerta);
+ * - I8 (`historico_reescrito`): só quando um evento guardado SUMIU do histórico novo;
+ * - ausência (etapa 9): só a reconciliação marca `ausente_no_portal`; QUALQUER leitura que devolva a
+ *   entrega (lista, inclusive no caminho de regressão, ou detalhe 200) limpa a marca e resolve o
+ *   alerta `ausente:<código>`.
  */
 import type { Conexao } from "@rotacerta/banco";
 import { EntregaResumo, Ocorrencia, hashEntregaLista } from "@rotacerta/contratos";
@@ -124,18 +129,46 @@ function chaveOcorrencia(o: unknown): string | null {
   return JSON.stringify([x.tipo ?? null, x.descricao ?? null, x.local ?? null, x.ocorrido_em ?? null]);
 }
 
-/** Reconhece o mesmo histórico vindo do mais recente para o registro inicial. */
-function cronologicoSeInvertido<T>(itens: readonly T[], criadoMs: number | null, ultimaDoResumo?: unknown): readonly T[] {
-  const eventos = itens as readonly (Partial<Ocorrencia> | null)[];
-  const primeiro = eventos[0];
-  const ultimo = eventos.at(-1);
-  if (itens.length < 2 || primeiro?.tipo === "entrega_registrada" || ultimo?.tipo !== "entrega_registrada" ||
-      criadoMs === null || Date.parse(ultimo.ocorrido_em ?? "") !== criadoMs) return itens;
-  if (ultimaDoResumo !== undefined && chaveOcorrencia(primeiro) !== chaveOcorrencia(ultimaDoResumo)) return itens;
+/** Como o histórico chegou do portal, em relação à ordem cronológica por `ocorrido_em`. */
+export type OrdemRecebida = "cronologica" | "invertida" | "misturada";
 
-  const tempos = eventos.map((evento) => Date.parse(evento?.ocorrido_em ?? ""));
-  const decrescente = tempos.every((tempo, i) => Number.isFinite(tempo) && (i === 0 || tempo <= tempos[i - 1]!));
-  return decrescente ? itens.toReversed() : itens;
+/**
+ * Ordem do histórico (decisão do candidato): a ordem é responsabilidade NOSSA, não do portal. O
+ * coletor guarda sempre em ordem cronológica por `ocorrido_em`, com desempate estável pela ordem
+ * recebida; uma sequência inteira não crescente (com ao menos uma queda) é desinvertida antes, para
+ * os empates não ficarem trocados. Receber fora de ordem não é erro do portal nem mudança técnica:
+ * só log e contador (`historicos_reordenados`).
+ */
+export function ordenarHistorico<T>(itens: readonly T[]): { historico: readonly T[]; ordem: OrdemRecebida } {
+  const tempo = (o: T) => {
+    const t = Date.parse((o as Partial<Ocorrencia> | null)?.ocorrido_em ?? "");
+    return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
+  };
+  const tempos = itens.map(tempo);
+  const crescente = tempos.every((t, i) => i === 0 || t >= tempos[i - 1]!);
+  if (crescente) return { historico: itens, ordem: "cronologica" };
+  const invertida = tempos.every((t, i) => i === 0 || t <= tempos[i - 1]!);
+  const base = invertida ? itens.toReversed() : itens;
+  // Array.prototype.sort é estável: empates ficam na ordem recebida (desinvertida).
+  const historico = base.map((o, i) => ({ o, i, t: tempo(o) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.o);
+  return { historico, ordem: invertida ? "invertida" : "misturada" };
+}
+
+/** Chaves (4 campos) que estavam em `antes` e faltam em `depois`, contando repetições. */
+function eventosQueSumiram(antes: readonly unknown[], depois: readonly unknown[]): string[] {
+  const restantes = new Map<string, number>();
+  for (const o of depois) {
+    const k = chaveOcorrencia(o) ?? "null";
+    restantes.set(k, (restantes.get(k) ?? 0) + 1);
+  }
+  const sumiram: string[] = [];
+  for (const o of antes) {
+    const k = chaveOcorrencia(o) ?? "null";
+    const n = restantes.get(k) ?? 0;
+    if (n > 0) restantes.set(k, n - 1);
+    else sumiram.push(k);
+  }
+  return sumiram;
 }
 
 interface Existente extends Tipadas {
@@ -145,7 +178,8 @@ interface Existente extends Tipadas {
   formato_inesperado: boolean;
   campos_invalidos: string[];
   ausente_no_portal: boolean;
-  ultima_guardada: unknown;
+  /** Brutos das ocorrências guardadas (para saber se a `ultima_ocorrencia` da lista já está no histórico). */
+  guardadas: unknown[] | null;
 }
 
 async function lerExistente(tx: Sql, codigo: string): Promise<Existente | undefined> {
@@ -154,7 +188,7 @@ async function lerExistente(tx: Sql, codigo: string): Promise<Existente | undefi
       e.origem_cidade, e.origem_uf, e.peso_kg, e.volumes, e.valor_mercadoria, e.valor_frete, e.status,
       e.previsao_entrega, e.entregue_em, e.criado_em, e.atualizado_em, e.ultima_ocorrencia,
       e.hash_lista, e.historico_ate, e.historico_pendente, e.formato_inesperado, e.campos_invalidos, e.ausente_no_portal,
-      (select o.bruto from ocorrencias o where o.codigo_rastreio = e.codigo_rastreio order by o.seq desc limit 1) as ultima_guardada
+      (select array_agg(o.bruto order by o.seq) from ocorrencias o where o.codigo_rastreio = e.codigo_rastreio) as guardadas
     from entregas e where e.codigo_rastreio = ${codigo}
     for update`;
   return l;
@@ -189,10 +223,19 @@ function pegarTipadas(e: Existente | undefined): Tipadas {
 
 const mesmoInstante = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
-function pendenteDe(t: Tipadas, historicoAte: Date | null, ultimaGuardada: unknown): boolean {
+/**
+ * O histórico guardado está atrasado em relação ao que a lista anuncia? Sim se `atualizado_em` difere
+ * do `historico_ate`, ou se a `ultima_ocorrencia` da lista NÃO ESTÁ no histórico guardado. Basta estar
+ * presente, não precisa ser a última: guardamos em ordem cronológica, e a última anunciada pelo
+ * portal pode ser uma ocorrência retroativa que, ordenada, fica antes de outras. (Exigir que fosse a
+ * última deixaria essa entrega pendente para sempre, pedindo o detalhe a cada 5 s.)
+ */
+function pendenteDe(t: Tipadas, historicoAte: Date | null, guardadas: readonly unknown[] | null): boolean {
   if (!historicoAte) return true;
   if (!mesmoInstante(t.atualizado_em, historicoAte)) return true;
-  return chaveOcorrencia(t.ultima_ocorrencia) !== chaveOcorrencia(ultimaGuardada);
+  if (t.ultima_ocorrencia === null || t.ultima_ocorrencia === undefined) return false;
+  const chave = chaveOcorrencia(t.ultima_ocorrencia);
+  return !(guardadas ?? []).some((o) => chaveOcorrencia(o) === chave);
 }
 
 export interface ResultadoLista {
@@ -215,6 +258,15 @@ export interface ResultadoLista {
   atualizadoMs: number | null;
   /** Campos fora do formato neste item (para o detector de mudança técnica). */
   camposInvalidos: string[];
+  /** Estava marcada como ausente no portal e voltou a aparecer (a marca foi limpa). */
+  reapareceu: boolean;
+}
+
+/** Limpa a marca de ausência e resolve o alerta (a entrega voltou a aparecer no portal). */
+async function limparAusencia(tx: Sql, codigo: string): Promise<void> {
+  await tx`update entregas set ausente_no_portal = false, ausente_desde = null, sincronizado_em = now()
+    where codigo_rastreio = ${codigo} and ausente_no_portal`;
+  await tx`update alertas set resolvido_em = now() where chave = ${`ausente:${codigo}`} and resolvido_em is null`;
 }
 
 const FINAIS = new Set(["entregue", "devolvida", "cancelada"]);
@@ -230,9 +282,10 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
   const antes = pegarTipadas(existente);
 
   if (existente && v.atualizadoMs !== null && existente.atualizado_em && v.atualizadoMs < existente.atualizado_em.getTime()) {
-    // Regressão: não aplica; só registra o avistamento. O detalhe confirma (ver gravarDetalhe).
+    // Regressão: não aplica; só registra o avistamento (e o reaparecimento). O detalhe confirma (ver gravarDetalhe).
     await tx`update entregas set visto_em = now(), visto_varredura = coalesce(${varreduraId}, visto_varredura)
       where codigo_rastreio = ${v.codigo}`;
+    if (existente.ausente_no_portal) await limparAusencia(tx, v.codigo);
     return {
       codigo: v.codigo,
       nova: false,
@@ -247,13 +300,14 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
       criadoMs: existente.criado_em?.getTime() ?? null,
       atualizadoMs: v.atualizadoMs,
       camposInvalidos: v.invalidos,
+      reapareceu: existente.ausente_no_portal,
     };
   }
 
   const t: Tipadas = { ...antes, ...v.novas };
   const formato = v.invalidos.length > 0;
   const hash = hashEntregaLista(bruto);
-  const pendente = pendenteDe(t, existente?.historico_ate ?? null, existente?.ultima_guardada);
+  const pendente = pendenteDe(t, existente?.historico_ate ?? null, existente?.guardadas ?? null);
   const mudou = !existente || existente.hash_lista !== hash;
   const visivel =
     mudou ||
@@ -282,6 +336,9 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${v.codigo}`;
   }
+  if (existente?.ausente_no_portal) {
+    await tx`update alertas set resolvido_em = now() where chave = ${`ausente:${v.codigo}`} and resolvido_em is null`;
+  }
   if (formato && !existente?.formato_inesperado) {
     await registrarAlerta(tx, `formato:${v.codigo}`, "formato_inesperado", { campos: v.invalidos }, v.codigo);
   } else if (!formato && existente?.formato_inesperado) {
@@ -301,6 +358,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
     criadoMs: t.criado_em?.getTime() ?? null,
     atualizadoMs: v.atualizadoMs,
     camposInvalidos: v.invalidos,
+    reapareceu: existente?.ausente_no_portal ?? false,
   };
 }
 
@@ -316,6 +374,10 @@ export interface ResultadoDetalhe {
   pendente: boolean;
   /** Chaves de alertas de fidelidade abertos nesta gravação. */
   alertas: string[];
+  /** Estava marcada como ausente no portal; o detalhe 200 limpou a marca. */
+  reapareceu: boolean;
+  /** Ordem em que o portal mandou o histórico (o guardado é sempre cronológico). */
+  ordemRecebida: OrdemRecebida;
 }
 
 /**
@@ -327,7 +389,16 @@ export interface ResultadoDetalhe {
 export async function gravarDetalhe(
   sql: Conexao,
   bruto: unknown,
-  { codigoEsperado, regressaoEm }: { codigoEsperado?: string; regressaoEm?: Date | null } = {},
+  {
+    codigoEsperado,
+    regressaoEm,
+    varreduraId = null,
+  }: {
+    codigoEsperado?: string;
+    regressaoEm?: Date | null;
+    /** Grava `visto_varredura` (detalhe 200 de uma candidata a ausente, depois da leitura da varredura). */
+    varreduraId?: number | null;
+  } = {},
 ): Promise<ResultadoDetalhe> {
   const obj = typeof bruto === "object" && bruto !== null ? (bruto as Record<string, unknown>) : {};
   const { ocorrencias, ...semHistorico } = obj;
@@ -342,13 +413,21 @@ export async function gravarDetalhe(
   }
   const codigo = v.codigo;
   const atualizadoMs = v.atualizadoMs;
-  const historico = cronologicoSeInvertido(ocorrencias as Ocorrencia[], v.criadoMs, v.novas.ultima_ocorrencia ?? null);
+  const { historico, ordem: ordemRecebida } = ordenarHistorico(ocorrencias as Ocorrencia[]);
 
   return sql.begin(async (tx) => {
     const existente = await lerExistente(tx, codigo);
     const alertas: string[] = [];
     let provisoria = false;
     let regressaoConfirmada = false;
+    const reapareceu = existente?.ausente_no_portal ?? false;
+
+    if (existente) {
+      // O portal devolveu a entrega: avistamento, e reaparecimento se estava ausente.
+      await tx`update entregas set visto_em = now(), visto_varredura = coalesce(${varreduraId}, visto_varredura)
+        where codigo_rastreio = ${codigo}`;
+      if (reapareceu) await limparAusencia(tx, codigo);
+    }
 
     if (!existente) {
       // Vista primeiro pelo detalhe: bruto provisório, substituído quando a lista a devolver.
@@ -356,7 +435,7 @@ export async function gravarDetalhe(
       provisoria = true;
     } else if (existente.atualizado_em && atualizadoMs < existente.atualizado_em.getTime()) {
       if (regressaoEm?.getTime() !== atualizadoMs) {
-        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas };
+        return { codigo, mudouHistorico: false, ocorrencias: 0, provisoria, regressaoConfirmada, pendente: true, alertas, reapareceu, ordemRecebida };
       }
       // A lista e o detalhe concordam sobre o timestamp regressivo.
       await tx`update entregas set atualizado_em = ${new Date(atualizadoMs)} where codigo_rastreio = ${codigo}`;
@@ -402,11 +481,22 @@ export async function gravarDetalhe(
       await registrarAlerta(tx, chave, tipo, detalhes, codigo);
       alertas.push(chave);
     };
-    // Corrigir a ordem armazenada por uma versão anterior não é uma reescrita feita pelo portal.
+    // Ordem recebida fora da cronológica: só contador (o log fica com quem chama). Nunca alerta.
+    if (ordemRecebida !== "cronologica") {
+      await tx`update estado_coletor set contadores = contadores || jsonb_build_object('historicos_reordenados',
+        coalesce((contadores ->> 'historicos_reordenados')::bigint, 0) + 1) where id = 1`;
+    }
+    // I8 redefinida: só é reescrita se um evento que tínhamos (os 4 campos) SUMIU do histórico novo.
+    // Inserção no meio (retroativa) e reordenação não são reescrita.
     if (mudouHistorico && anteriores.length > 0) {
-      const antesCronologico = cronologicoSeInvertido(anteriores, existente?.criado_em?.getTime() ?? v.criadoMs).map(chaveOcorrencia);
-      if (antesCronologico.some((chave, i) => chave !== chavesDepois[i])) {
-        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", { antes: anteriores.length, depois: historico.length }); // I8
+      const sumiram = eventosQueSumiram(anteriores, historico);
+      if (sumiram.length > 0) {
+        await alertar(`historico_reescrito:${codigo}`, "historico_reescrito", {
+          criterio: "evento_sumiu",
+          antes: anteriores.length,
+          depois: historico.length,
+          sumiram: sumiram.slice(0, 5).map((k) => truncar(k, 200)),
+        }); // I8
       }
     }
     const resolvidos: string[] = [];
@@ -416,14 +506,9 @@ export async function gravarDetalhe(
     } else if (primeira) {
       resolvidos.push(`historico_inicio:${codigo}`);
     }
-    const tempos = historico.map((o) => Date.parse(o.ocorrido_em));
-    const foraDeOrdem = tempos.some((t, i) => i > 0 && t < (tempos[i - 1] as number));
-    const ultimaDifere = historico.length > 0 && chaveOcorrencia(historico.at(-1)) !== chaveOcorrencia(semHistorico.ultima_ocorrencia);
-    if (foraDeOrdem || ultimaDifere) {
-      await alertar(`historico_ordem:${codigo}`, "historico_ordem", { fora_de_ordem: foraDeOrdem, ultima_difere: ultimaDifere }); // I3
-    } else if (historico.length > 0) {
-      resolvidos.push(`historico_ordem:${codigo}`);
-    }
+    // `historico_ordem` deixou de ser alerta (a ordem é nossa); uma `ultima_ocorrencia` da lista que
+    // não está no histórico continua marcando o histórico como pendente (pendenteDe).
+    resolvidos.push(`historico_ordem:${codigo}`);
     if (resolvidos.length > 0) {
       await tx`update alertas set resolvido_em = now() where chave = any(${tx.array(resolvidos)}) and resolvido_em is null`;
     }
@@ -433,13 +518,34 @@ export async function gravarDetalhe(
     const [atual] = await tx<{ atualizado_em: Date | null; ultima_ocorrencia: unknown; historico_pendente: boolean }[]>`
       select atualizado_em, ultima_ocorrencia, historico_pendente from entregas where codigo_rastreio = ${codigo}`;
     const t = { ...pegarTipadas(undefined), atualizado_em: atual!.atualizado_em, ultima_ocorrencia: atual!.ultima_ocorrencia };
-    const pendente = pendenteDe(t, historicoAte, historico.at(-1) ?? null);
+    const pendente = pendenteDe(t, historicoAte, historico);
     const visivel = mudouHistorico || pendente !== atual!.historico_pendente || provisoria || regressaoConfirmada;
     await tx`
       update entregas set historico_ate = ${historicoAte}, historico_sincronizado_em = now(),
         historico_pendente = ${pendente},
         sincronizado_em = case when ${visivel} then now() else sincronizado_em end
       where codigo_rastreio = ${codigo}`;
-    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas };
+    return { codigo, mudouHistorico, ocorrencias: historico.length, provisoria, regressaoConfirmada, pendente, alertas, reapareceu, ordemRecebida };
+  });
+}
+
+/**
+ * Ausência (etapa 9), decidida pelo ESTADO e não pelo motivo do item da fila: marca só se a entrega
+ * é candidata da varredura em curso, isto é, a leitura terminou completa (`varredura_etapa =
+ * 'candidatas'`) e a entrega não foi vista desde o início dela (`visto_em < varredura_iniciada_em`,
+ * as duas no relógio do banco). Quem chama já garantiu o 404 `nao_encontrado` da aplicação.
+ * Devolve `true` se marcou (e abriu o alerta `ausente:<código>`).
+ */
+export async function marcarAusenteSeCandidata(sql: Conexao, codigo: string): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [l] = await tx<{ status: string | null; varredura_id: number }[]>`
+      update entregas e set ausente_no_portal = true, ausente_desde = now(), sincronizado_em = now()
+      from estado_coletor s
+      where s.id = 1 and s.varredura_etapa = 'candidatas' and e.codigo_rastreio = ${codigo}
+        and not e.ausente_no_portal and e.visto_em < s.varredura_iniciada_em
+      returning e.status, s.varredura_id`;
+    if (!l) return false;
+    await registrarAlerta(tx, `ausente:${codigo}`, "ausente_no_portal", { status: l.status, varredura: l.varredura_id }, codigo);
+    return true;
   });
 }

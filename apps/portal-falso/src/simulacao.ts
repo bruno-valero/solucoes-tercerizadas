@@ -16,7 +16,7 @@ import {
   type Amostra,
   type ContextoGeracao,
 } from "./gerador.ts";
-import { aplicarOcorrencia, ressincronizarCaches, type Registro } from "./modelo.ts";
+import { aplicarOcorrencia, DESCRICAO_POR_TIPO, localDaOcorrencia, ressincronizarCaches, type Registro } from "./modelo.ts";
 import { Rng } from "./rng.ts";
 
 export type Ordenacao = "-criado_em" | "-atualizado_em" | "atualizado_em";
@@ -434,6 +434,44 @@ export class Simulacao {
       r.plano.length > 0 ? Math.max(r.proximaEm ?? 0, ocorridoMs + sortearIntervalo(this.#ctx), this.#ate) : null;
     this.#sincronizarAtivo(r);
     m.detalhe = { tipo, ocorrido_em: formatarDataHora(ocorridoMs), atualizado_em: r.atualizado_em, variante };
+    return this.#publica(m);
+  }
+
+  /**
+   * Ocorrência inserida NO MEIO do histórico (entre duas existentes, por padrão entre a penúltima e a
+   * última), com `ocorrido_em` entre as duas. A última ocorrência, o status e `atualizado_em` não
+   * mudam: pela I4 a lista fica igual, então nem o incremental nem o hash da lista a veem. Só a
+   * releitura do detalhe (reconciliação) pega. Quebra a I8 ("o histórico só cresce no fim").
+   * `apos`: índice da ocorrência depois da qual inserir (0 = logo depois do registro).
+   */
+  ocorrenciaNoMeio(p: { codigo?: string; tipo?: string; apos?: number } = {}): Mutacao {
+    let r: Registro;
+    if (p.codigo !== undefined) r = this.#escolher(p.codigo, false);
+    else {
+      const comDuas = [...this.registros.values()].filter((x) => x.ocorrencias.length >= 2);
+      const ativas = comDuas.filter((x) => this.#ativos.has(x));
+      const base = ativas.length > 0 ? ativas : comDuas;
+      if (base.length === 0) throw new ErroControle(409, "Nenhuma entrega com duas ocorrências ou mais.");
+      r = this.#rngMutacoes.escolher(base);
+    }
+    const n = r.ocorrencias.length;
+    if (n < 2) throw new ErroControle(409, `A entrega ${r.codigo_rastreio} tem menos de duas ocorrências.`);
+    const apos = p.apos ?? n - 2;
+    if (!Number.isInteger(apos) || apos < 0 || apos > n - 2) {
+      throw new ErroControle(400, `apos precisa ser um inteiro entre 0 e ${n - 2}.`);
+    }
+    const m = this.#guardar("ocorrencia_no_meio", r);
+    const antesMs = interpretarDataHora((r.ocorrencias[apos] as { ocorrido_em: string }).ocorrido_em) ?? this.#ate;
+    const depoisMs = interpretarDataHora((r.ocorrencias[apos + 1] as { ocorrido_em: string }).ocorrido_em) ?? antesMs;
+    const ocorridoMs = antesMs + Math.floor((depoisMs - antesMs) / 2000) * 1000;
+    const tipo = p.tipo ?? "atraso_transferencia";
+    r.ocorrencias.splice(apos + 1, 0, {
+      tipo,
+      descricao: DESCRICAO_POR_TIPO[tipo] ?? `Ocorrência ${tipo}`,
+      local: localDaOcorrencia(tipo, r),
+      ocorrido_em: formatarDataHora(ocorridoMs),
+    });
+    m.detalhe = { tipo, posicao: apos + 1, ocorrido_em: formatarDataHora(ocorridoMs) };
     return this.#publica(m);
   }
 

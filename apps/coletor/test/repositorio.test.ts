@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { hashEntregaLista } from "@rotacerta/contratos";
 import { criarBancoMigrado, type BancoTeste } from "../../../packages/banco/test/apoio.ts";
-import { gravarDaLista, gravarDetalhe } from "../src/repositorio.ts";
+import { gravarDaLista, gravarDetalhe, ordenarHistorico } from "../src/repositorio.ts";
+import { Sincronizador } from "../src/sincronizador.ts";
+import { criarLogMemoria } from "../src/log.ts";
 import { PULAR } from "./apoio.ts";
 
 const OC1 = { tipo: "entrega_registrada", descricao: "Registrada", local: "Unidade Curitiba/PR", ocorrido_em: "2026-12-04T10:00:00-03:00" };
@@ -163,37 +165,183 @@ describe("repositório", { skip: PULAR }, () => {
     assert.ok(chaves.includes("historico_reescrito:RCA"), "histórico encolheu (I8)");
   });
 
-  it("entrega vista primeiro pelo detalhe: bruto provisório; I7 e I3 violadas geram alerta", async () => {
-    const d = await gravarDetalhe(b.sql, { ...item("RCDET", { ultima_ocorrencia: OC1 }), ocorrencias: [OC2, OC1] });
+  it("ausência: lista (inclusive no caminho de regressão) e detalhe 200 limpam a marca e resolvem o alerta", async () => {
+    const codigo = "RCAUS";
+    const marcar = async () => {
+      await b.sql`update entregas set ausente_no_portal = true, ausente_desde = now() where codigo_rastreio = ${codigo}`;
+      await b.sql`insert into alertas (chave, tipo, codigo_rastreio) values (${`ausente:${codigo}`}, 'ausente_no_portal', ${codigo})`;
+    };
+    const estado = async () => {
+      const [l] = await b.sql<{ ausente_no_portal: boolean; ausente_desde: Date | null; aberto: boolean }[]>`
+        select ausente_no_portal, ausente_desde,
+          exists (select 1 from alertas where chave = ${`ausente:${codigo}`} and resolvido_em is null) as aberto
+        from entregas where codigo_rastreio = ${codigo}`;
+      return l!;
+    };
+    const resumo = item(codigo, { status: "em_transferencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
+    await gravarDaLista(b.sql, resumo, null);
+    // Lista normal.
+    await marcar();
+    const r1 = await gravarDaLista(b.sql, resumo, 3);
+    assert.equal(r1!.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    // Caminho de regressão da lista (atualizado_em menor que o guardado).
+    await marcar();
+    const r2 = await gravarDaLista(b.sql, item(codigo, { status: "coletada" }), 3);
+    assert.equal(r2!.regressao, true);
+    assert.equal(r2!.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    // Detalhe 200: limpa e grava visto_em e visto_varredura.
+    await marcar();
+    await b.sql`update entregas set visto_em = now() - interval '1 hour', visto_varredura = 1 where codigo_rastreio = ${codigo}`;
+    const d = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [OC1, OC2, OC3] }, { codigoEsperado: codigo, varreduraId: 9 });
+    assert.equal(d.reapareceu, true);
+    assert.deepEqual({ ...(await estado()) }, { ausente_no_portal: false, ausente_desde: null, aberto: false });
+    const [v] = await b.sql<{ recente: boolean; visto_varredura: number }[]>`
+      select visto_em > now() - interval '1 minute' as recente, visto_varredura from entregas where codigo_rastreio = ${codigo}`;
+    assert.deepEqual({ ...v }, { recente: true, visto_varredura: 9 });
+  });
+  it("entrega vista primeiro pelo detalhe: bruto provisório; faltando o registro inicial, alerta de início (I7)", async () => {
+    const d = await gravarDetalhe(b.sql, { ...item("RCDET", { ultima_ocorrencia: OC3, atualizado_em: OC3.ocorrido_em }), ocorrencias: [OC2, OC3] });
     assert.equal(d.provisoria, true);
     assert.ok(d.alertas.includes("historico_inicio:RCDET"));
-    assert.ok(d.alertas.includes("historico_ordem:RCDET"));
+    assert.ok(!d.alertas.some((a) => a.startsWith("historico_ordem")), "ordem não é alerta");
     const l = await linha(b, "RCDET");
     assert.equal("ocorrencias" in (l.bruto as Record<string, unknown>), false);
   });
+});
 
-  it("corrige o histórico invertido sem pendência nem alerta de reescrita", async () => {
-    const codigo = "RCREV";
-    const resumo = item(codigo, { status: "ocorrencia", atualizado_em: OC3.ocorrido_em, ultima_ocorrencia: OC3 });
-    const invertido = [OC3, OC2, OC1];
+describe("ordem do histórico: sempre cronológica, sem alerta (decisão do candidato)", { skip: PULAR }, () => {
+  let b: BancoTeste;
+  before(async () => {
+    b = await criarBancoMigrado();
+  });
+  after(() => b?.apagar());
+
+  const R = OC1;
+  const A = { tipo: "coleta_realizada", descricao: "A", local: "X/PR", ocorrido_em: "2026-12-04T10:20:00-03:00" };
+  const A2 = { tipo: "saida_filial", descricao: "A2 (mesmo instante de A)", local: "X/PR", ocorrido_em: "2026-12-04T10:20:00-03:00" };
+  const B = { tipo: "saida_filial", descricao: "B", local: "X/PR", ocorrido_em: "2026-12-04T10:40:00-03:00" };
+  const MEIO = { tipo: "atraso_transferencia", descricao: "Atraso", local: "Recife/PE", ocorrido_em: "2026-12-04T10:30:00-03:00" };
+  let n = 0;
+  /** Entrega nova cuja lista anuncia `ultima` como última ocorrência. */
+  async function nova(ultima: Record<string, string>): Promise<{ codigo: string; resumo: Record<string, unknown> }> {
+    const codigo = `RCORD${++n}`;
+    const resumo = item(codigo, { status: "em_transferencia", atualizado_em: ultima.ocorrido_em, ultima_ocorrencia: ultima });
     await gravarDaLista(b.sql, resumo, null);
-    // Simula uma sequência armazenada com alertas já abertos e o resumo do detalhe ainda divergente.
-    const anterior = await gravarDetalhe(b.sql, { ...resumo, ultima_ocorrencia: OC1, ocorrencias: invertido });
-    assert.equal(anterior.pendente, true);
-    assert.ok(anterior.alertas.includes(`historico_ordem:${codigo}`));
+    return { codigo, resumo };
+  }
+  const guardado = async (codigo: string) =>
+    (await b.sql<{ bruto: unknown; seq: number }[]>`select bruto, seq from ocorrencias where codigo_rastreio = ${codigo} order by seq`).map((o) => o.bruto);
+  const abertos = async (codigo: string) =>
+    (await b.sql<{ tipo: string }[]>`select tipo from alertas where codigo_rastreio = ${codigo} and resolvido_em is null`).map((a) => a.tipo);
+  const reordenados = async () =>
+    Number((await b.sql<{ n: string | null }[]>`select contadores ->> 'historicos_reordenados' as n from estado_coletor`)[0]!.n ?? 0);
 
-    const corrigido = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: invertido });
-    assert.equal(corrigido.pendente, false);
-    assert.equal(corrigido.mudouHistorico, true);
-    assert.deepEqual(corrigido.alertas, []);
-    const eventos = await b.sql`select tipo, bruto from ocorrencias where codigo_rastreio = ${codigo} order by seq`;
-    assert.deepEqual(eventos.map(({ bruto }) => bruto), [OC1, OC2, OC3]);
-    const alertas = await b.sql`select tipo from alertas where codigo_rastreio = ${codigo} and resolvido_em is null`;
-    assert.equal(alertas.length, 0);
-    assert.equal((await gravarDaLista(b.sql, resumo, null))!.pendente, false);
+  it("função pura: invertido, misturado, crescente, um só evento e empates", () => {
+    assert.deepEqual(ordenarHistorico([B, A, R]), { historico: [R, A, B], ordem: "invertida" });
+    assert.deepEqual(ordenarHistorico([R, B, A]), { historico: [R, A, B], ordem: "misturada" });
+    assert.deepEqual(ordenarHistorico([R, A, B]).ordem, "cronologica");
+    assert.deepEqual(ordenarHistorico([R]), { historico: [R], ordem: "cronologica" });
+    assert.deepEqual(ordenarHistorico([]), { historico: [], ordem: "cronologica" });
+    // Empate sem inversão: fica a ordem recebida.
+    assert.deepEqual(ordenarHistorico([R, A, A2, B]).historico, [R, A, A2, B]);
+    // Empate com inversão completa: desinverte antes de ordenar (A antes de A2, como no original).
+    assert.deepEqual(ordenarHistorico([B, A2, A, R]), { historico: [R, A, A2, B], ordem: "invertida" });
+    // Empate num histórico misturado: estável pela ordem recebida.
+    assert.deepEqual(ordenarHistorico([R, B, A, A2]).historico, [R, A, A2, B]);
+  });
 
-    const repetido = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: invertido });
-    assert.equal(repetido.mudouHistorico, false);
-    assert.equal(repetido.pendente, false);
+  it("invertido completo: guardado em ordem, sem alerta, contador de reordenados", async () => {
+    const { codigo, resumo } = await nova(B);
+    const antes = await reordenados();
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [B, A, R] });
+    assert.equal(r.ordemRecebida, "invertida");
+    assert.equal(r.pendente, false);
+    assert.deepEqual(r.alertas, []);
+    assert.deepEqual(await guardado(codigo), [R, A, B], "seq = posição cronológica; bruto preservado");
+    assert.equal(await reordenados(), antes + 1);
+    // Recebido de novo igual: nada muda.
+    const r2 = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [B, A, R] });
+    assert.equal(r2.mudouHistorico, false);
+    assert.deepEqual(await abertos(codigo), []);
+  });
+
+  it("misturado: guardado em ordem, sem alerta", async () => {
+    const { codigo, resumo } = await nova(B);
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, B, A] });
+    assert.equal(r.ordemRecebida, "misturada");
+    assert.deepEqual(await guardado(codigo), [R, A, B]);
+    assert.deepEqual(await abertos(codigo), []);
+  });
+
+  it("retroativa acrescentada no fim: entra na posição cronológica; não é reescrita; não fica pendente (a última da lista está no histórico)", async () => {
+    const { codigo, resumo } = await nova(B);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, B] });
+    // O portal acrescenta MEIO no fim do histórico e o anuncia como a última (I4 com data retroativa).
+    const comRetroativa = { ...resumo, atualizado_em: MEIO.ocorrido_em, ultima_ocorrencia: MEIO };
+    await gravarDaLista(b.sql, comRetroativa, null);
+    const r = await gravarDetalhe(b.sql, { ...comRetroativa, ocorrencias: [R, A, B, MEIO] }, { regressaoEm: new Date(MEIO.ocorrido_em) });
+    assert.equal(r.ordemRecebida, "misturada");
+    assert.deepEqual(await guardado(codigo), [R, A, MEIO, B]);
+    assert.ok(!r.alertas.includes(`historico_reescrito:${codigo}`), "inserção não é reescrita");
+    assert.equal(r.pendente, false, "a última anunciada (MEIO) está no histórico, mesmo sem ser a última em ordem");
+    // A lista anunciando uma ocorrência que o histórico guardado ainda não tem → pendente.
+    const seguinte = { tipo: "saiu_para_entrega", descricao: "Saiu", local: "Recife/PE", ocorrido_em: "2026-12-04T11:00:00-03:00" };
+    const r2 = await gravarDaLista(b.sql, { ...comRetroativa, atualizado_em: seguinte.ocorrido_em, ultima_ocorrencia: seguinte }, null);
+    assert.equal(r2!.pendente, true);
+  });
+
+  it("inserida no meio (ocorrencia_no_meio): não é reescrita", async () => {
+    const { codigo, resumo } = await nova(B);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, B] });
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, MEIO, B] });
+    assert.equal(r.ordemRecebida, "cronologica");
+    assert.equal(r.mudouHistorico, true);
+    assert.deepEqual(r.alertas, []);
+    assert.deepEqual(await guardado(codigo), [R, A, MEIO, B]);
+  });
+
+  it("guardado invertido por uma versão antiga e depois recebido certo: corrige a ordem, sem reescrita", async () => {
+    const { codigo, resumo } = await nova(B);
+    await b.sql`insert into ocorrencias ${b.sql([B, A, R].map((o, seq) => ({ codigo_rastreio: codigo, seq, tipo: o.tipo, descricao: o.descricao, local: o.local, ocorrido_em: new Date(o.ocorrido_em), bruto: b.sql.json(o) })))}`;
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, B] });
+    assert.equal(r.mudouHistorico, true);
+    assert.deepEqual(r.alertas, []);
+    assert.deepEqual(await guardado(codigo), [R, A, B]);
+  });
+
+  it("evento sumido: historico_reescrito com criterio evento_sumiu", async () => {
+    const { codigo, resumo } = await nova(B);
+    await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, B] });
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [B, R] });
+    assert.ok(r.alertas.includes(`historico_reescrito:${codigo}`));
+    const [a] = await b.sql<{ detalhes: Record<string, unknown> }[]>`
+      select detalhes from alertas where chave = ${`historico_reescrito:${codigo}`} and resolvido_em is null`;
+    assert.equal(a!.detalhes.criterio, "evento_sumiu");
+    assert.equal((a!.detalhes.sumiram as string[]).length, 1);
+  });
+
+  it("faltando o registro: alerta de início (I7), mesmo ordenado", async () => {
+    const { codigo, resumo } = await nova(B);
+    const r = await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [B, A] });
+    assert.ok(r.alertas.includes(`historico_inicio:${codigo}`));
+    assert.deepEqual(await abertos(codigo), ["historico_inicio"]);
+  });
+
+  it("na partida: resolve historico_ordem e os historico_reescrito da regra antiga; mantém os de evento sumido", async () => {
+    const { codigo } = await nova(B);
+    await b.sql`insert into alertas (chave, tipo, codigo_rastreio, detalhes) values
+      ('historico_ordem:X1', 'historico_ordem', 'X1', '{}'),
+      ('historico_reescrito:X2', 'historico_reescrito', 'X2', '{"antes": 3, "depois": 3}'),
+      ('historico_reescrito:X3', 'historico_reescrito', 'X3', '{"criterio": "ordem_cronologica"}'),
+      (${`historico_reescrito:${codigo}`}, 'historico_reescrito', ${codigo}, '{"criterio": "evento_sumiu"}')`;
+    const log = criarLogMemoria();
+    await new Sincronizador(b.sql, null as never, log, () => {}).carregar();
+    const restantes = (await b.sql<{ chave: string }[]>`
+      select chave from alertas where resolvido_em is null and tipo in ('historico_ordem', 'historico_reescrito') order by chave`).map((a) => a.chave);
+    assert.ok(restantes.includes(`historico_reescrito:${codigo}`));
+    assert.ok(!restantes.some((c) => ["historico_ordem:X1", "historico_reescrito:X2", "historico_reescrito:X3"].includes(c)));
+    assert.ok(log.linhas.some((l) => /alerta\(s\) historico_reescrito da regra antiga resolvido/.test(l)));
   });
 });

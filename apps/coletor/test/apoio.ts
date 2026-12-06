@@ -17,6 +17,7 @@ import { ClientePortal } from "../src/http.ts";
 import { Limitador } from "../src/limitador.ts";
 import { criarLogMemoria, type Log } from "../src/log.ts";
 import { Portal } from "../src/portal.ts";
+import { ordenarHistorico } from "../src/repositorio.ts";
 import { Sessao, type OpcoesSessao } from "../src/sessao.ts";
 import { Telemetria } from "../src/telemetria.ts";
 
@@ -106,6 +107,7 @@ export function configDe(portal: PortalFalso, extra: Partial<Config> = {}): Conf
     ritmoIncremental: RITMO_PADRAO,
     prefixoDados: "/v2",
     clientePortal: "portal-web/3.4.1",
+    reconciliacaoIntervaloMs: 900_000,
     ...extra,
   };
 }
@@ -206,7 +208,9 @@ export function loginOk(cookie = "cookie-stub-1"): { status: number; corpo: unkn
 /** Opções de um coletor rápido para os testes de sincronização (ritmo alto, incremental curto). */
 export const RAPIDO: Partial<OpcoesColetor> = {
   limitador: { ritmoInicial: 300, ritmoMaximo: 300 },
-  sincronizador: { incrementalMs: [150, 250], progressoMs: 1_000, ociosoMaxMs: 100, fila: { backoffBaseMs: 200, backoffTetoMs: 1_000 } },
+  // Reconciliação desligada por padrão (os testes dela ligam): a releitura das não finais mudaria
+  // as contagens de detalhes dos outros testes.
+  sincronizador: { incrementalMs: [150, 250], progressoMs: 1_000, ociosoMaxMs: 100, fila: { backoffBaseMs: 200, backoffTetoMs: 1_000 }, reconciliacaoMs: null },
 };
 
 const chaveOc = (o: unknown) => {
@@ -225,13 +229,16 @@ function normalizarDatas(objeto: Record<string, unknown>): Record<string, unknow
 
 /**
  * Critério I11 (base = portal): para cada entrega do portal, uma linha no banco com o hash dos campos
- * do contrato igual ao do portal e o histórico igual (mesma ordem, sem lacunas nem duplicatas), sem
- * histórico pendente. Devolve as divergências (vazio = convergiu). `ignorar`: códigos fora do critério.
+ * do contrato igual ao do portal e o histórico igual (em ordem cronológica, sem lacunas nem duplicatas), sem
+ * histórico pendente e sem a marca de ausente. Uma linha que só existe no banco precisa estar marcada
+ * `ausente_no_portal` (etapa 9). Devolve as divergências (vazio = convergiu). `ignorar`: códigos fora do critério.
  */
 export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set()): Promise<string[]> {
   const portal = amb.portal.controle.entregas();
-  const linhas = await amb.banco.sql<{ codigo_rastreio: string; hash_lista: string; historico_pendente: boolean; tipado: Record<string, unknown> }[]>`
-    select codigo_rastreio, hash_lista, historico_pendente,
+  const linhas = await amb.banco.sql<
+    { codigo_rastreio: string; hash_lista: string; historico_pendente: boolean; ausente_no_portal: boolean; tipado: Record<string, unknown> }[]
+  >`
+    select codigo_rastreio, hash_lista, historico_pendente, ausente_no_portal,
       to_jsonb(e) || jsonb_build_object(
         'destinatario', jsonb_build_object('nome', destinatario_nome, 'cidade', destinatario_cidade, 'uf', destinatario_uf),
         'origem', jsonb_build_object('cidade', origem_cidade, 'uf', origem_uf)
@@ -247,8 +254,8 @@ export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set
   }
   const problemas: string[] = [];
   const codigosDoPortal = new Set(portal.map((p) => p.codigo_rastreio));
-  for (const { codigo_rastreio: codigo } of linhas) {
-    if (!codigosDoPortal.has(codigo) && !ignorar.has(codigo)) problemas.push(`${codigo}: existe só no banco`);
+  for (const { codigo_rastreio: codigo, ausente_no_portal } of linhas) {
+    if (!codigosDoPortal.has(codigo) && !ignorar.has(codigo) && !ausente_no_portal) problemas.push(`${codigo}: existe só no banco`);
   }
   for (const p of portal) {
     const codigo = p.codigo_rastreio as string;
@@ -262,12 +269,14 @@ export async function divergencias(amb: Ambiente, ignorar: Set<string> = new Set
     if (hashEntregaLista(normalizarDatas(l.tipado)) !== hashEntregaLista(normalizarDatas(p))) {
       problemas.push(`${codigo}: colunas tipadas diferentes`);
     }
-    const esperado = (p.ocorrencias as Record<string, unknown>[]).map((o) => chaveOc(normalizarDatas(o)));
+    // O coletor guarda em ordem cronológica (decisão do candidato), qualquer que seja a ordem do portal.
+    const esperado = ordenarHistorico(p.ocorrencias as Record<string, unknown>[]).historico.map((o) => chaveOc(normalizarDatas(o)));
     const guardado = historicos.get(codigo) ?? [];
     if (JSON.stringify(esperado) !== JSON.stringify(guardado)) {
       problemas.push(`${codigo}: histórico diferente (portal ${esperado.length}, banco ${guardado.length})`);
     }
     if (l.historico_pendente) problemas.push(`${codigo}: histórico pendente`);
+    if (l.ausente_no_portal) problemas.push(`${codigo}: marcada ausente, mas está no portal`);
   }
   return problemas;
 }
@@ -291,3 +300,68 @@ export async function esperarConvergencia(amb: Ambiente, timeoutMs = 60_000, ign
     throw new Error(`${(e as Error).message}: ${ultimas.slice(0, 8).join(" | ") || "carga ou fila não terminaram"}`);
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Reconciliação (etapa 9)
+// ---------------------------------------------------------------------------------------------
+
+/** Coletor rápido com a reconciliação ligada: a primeira varredura começa logo depois da carga. */
+export function comReconciliacao(base: Partial<OpcoesColetor> = RAPIDO, extra: Record<string, unknown> = {}): Partial<OpcoesColetor> {
+  return { ...base, sincronizador: { ...base.sincronizador, reconciliacaoMs: 600_000, ...extra } };
+}
+
+/** Varredura devagar o bastante para injetar falhas no meio dela: 10 por página, 30 req/s. */
+export const VARREDURA_LENTA: Partial<OpcoesColetor> = comReconciliacao({
+  ...RAPIDO,
+  limitador: { ritmoInicial: 30, ritmoMaximo: 30 },
+  sincronizador: { ...RAPIDO.sincronizador, porPagina: 10 },
+});
+
+export interface ResumoVarredura {
+  varredura: number;
+  completa: boolean;
+  entregas: number;
+  divergencias: number;
+  candidatas: number;
+  ausentes_marcadas: number;
+  nao_finais_releitura: number;
+  painel_confere: boolean | null;
+  duracao_s: number;
+}
+
+export async function estadoVarredura(amb: Ambiente) {
+  const [l] = await amb.banco.sql<
+    { varredura_id: number; varredura_etapa: string | null; varredura_offset: number | null; ultima_reconciliacao_resumo: ResumoVarredura | null }[]
+  >`select varredura_id, varredura_etapa, varredura_offset, ultima_reconciliacao_resumo from estado_coletor where id = 1`;
+  return l!;
+}
+
+/** Espera concluir uma varredura de id maior que `depoisDe`; devolve o resumo dela. */
+export async function esperarVarredura(amb: Ambiente, depoisDe = 0, timeoutMs = 45_000): Promise<ResumoVarredura> {
+  let resumo: ResumoVarredura | null = null;
+  await esperarAte(async () => {
+    resumo = (await estadoVarredura(amb)).ultima_reconciliacao_resumo;
+    return resumo !== null && resumo.varredura > depoisDe;
+  }, timeoutMs, `varredura de reconciliação depois da ${depoisDe}`);
+  return resumo as unknown as ResumoVarredura;
+}
+
+/** Como o botão "reconciliar agora" (a API grava o pedido). */
+export async function pedirVarredura(amb: Ambiente): Promise<void> {
+  await amb.banco.sql`update atividade_interface set reconciliar_pedido_em = now() where id = 1`;
+}
+
+export async function ausentes(amb: Ambiente): Promise<string[]> {
+  return (await amb.banco.sql<{ codigo_rastreio: string }[]>`
+    select codigo_rastreio from entregas where ausente_no_portal order by codigo_rastreio`).map((l) => l.codigo_rastreio);
+}
+
+export async function alertaAberto(amb: Ambiente, chave: string): Promise<boolean> {
+  const [l] = await amb.banco.sql`select 1 from alertas where chave = ${chave} and resolvido_em is null`;
+  return l !== undefined;
+}
+
+export const FINAIS = ["entregue", "devolvida", "cancelada"];
+
+export const esperarFilaVazia = (amb: Ambiente, timeoutMs = 15_000) =>
+  esperarAte(async () => (await amb.banco.sql`select 1 from fila_detalhes where estado = 'pendente'`).length === 0, timeoutMs, "fila vazia");
