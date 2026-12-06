@@ -782,7 +782,7 @@ export class Sincronizador {
       divergencias: v.divergencias,
       candidatas: v.candidatas,
       ausentes_marcadas: l!.marcadas,
-      nao_finais_relidas: v.naoFinais,
+      nao_finais_releitura: v.naoFinais,
       painel_confere: painelConfere,
       duracao_s: Math.round(duracaoMs / 1000),
     };
@@ -795,7 +795,7 @@ export class Sincronizador {
       "reconciliacao",
       `varredura ${v.id} concluída em ${duracao(duracaoMs)}: ${fmt(resumo.entregas)} entregas, ${resumo.divergencias} divergência(s); ` +
         `${resumo.candidatas} candidata(s) a ausente${resumo.ausentes_marcadas ? ` (${resumo.ausentes_marcadas} marcada(s))` : ""}; ` +
-        `${resumo.nao_finais_relidas} não finais relidas; painel ${painelConfere === null ? "não lido" : painelConfere ? "confere" : "diverge"}` +
+        `${resumo.nao_finais_releitura} não finais na fila para releitura; painel ${painelConfere === null ? "não lido" : painelConfere ? "confere" : "diverge"}` +
         (v.completa ? "" : " (leitura incompleta)"),
     );
   }

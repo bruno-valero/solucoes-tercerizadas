@@ -1,6 +1,6 @@
 # Coletor
 
-Sincroniza as entregas do portal RotaCerta para o Postgres: guardas, cliente HTTP, limitador, sessão e conta (6a); gravação, carga inicial, fila de detalhes e incremental (6b); testes de cenário (etapa 7). A reconciliação é a etapa 9. As decisões e os motivos estão em [`docs/plano/sincronizacao.md`](../../docs/plano/sincronizacao.md); o que se sabe do portal, em [`docs/plano/portal.md`](../../docs/plano/portal.md).
+Sincroniza as entregas do portal RotaCerta para o Postgres: guardas, cliente HTTP, limitador, sessão e conta (6a); gravação, carga inicial, fila de detalhes e incremental (6b); testes de cenário (etapa 7); reconciliação (etapa 9, [`docs/plans/09-reconciliacao.md`](../../docs/plans/09-reconciliacao.md)). As decisões e os motivos estão em [`docs/plano/sincronizacao.md`](../../docs/plano/sincronizacao.md); o que se sabe do portal, em [`docs/plano/portal.md`](../../docs/plano/portal.md).
 
 ## Rodar
 
@@ -10,14 +10,15 @@ PORTAL_URL=http://127.0.0.1:4010 RC_LOGIN=demo RC_SENHA=demo123 \
 DATABASE_URL=postgres://... node apps/coletor/src/principal.ts
 ```
 
-Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SENHA` (só `trim`, igual para checar e enviar), `DATABASE_URL`, `TIMEOUT_MS` (15000), `TIMEOUT_AUTH_MS` (30000), `LOGINS_POR_HORA` (5). No Compose, `stop_grace_period: 40s` cobre uma renovação em andamento.
+Variáveis em [`src/config.ts`](src/config.ts): `PORTAL_URL`, `RC_LOGIN`, `RC_SENHA` (só `trim`, igual para checar e enviar), `DATABASE_URL`, `TIMEOUT_MS` (15000), `TIMEOUT_AUTH_MS` (30000), `LOGINS_POR_HORA` (5), `RECONCILIACAO_INTERVALO_S` (900; `MODO_COLETOR=repouso` dobra). No Compose, `stop_grace_period: 40s` cobre uma renovação em andamento.
 
 ## Mapa dos módulos (`src/`)
 
 | Módulo | Papel |
 |---|---|
-| `sincronizador.ts` | Escalonador serial e o trabalho: fase A, fila de detalhes (fase B), incremental, logs de progresso |
-| `repositorio.ts` | Upsert da lista e gravação do detalhe (histórico por inteiro), validação campo a campo, alertas de fidelidade |
+| `sincronizador.ts` | Escalonador serial e o trabalho: fase A, fila de detalhes (fase B), incremental, reconciliação, logs |
+| `repositorio.ts` | Upsert da lista, gravação do detalhe (histórico por inteiro, em ordem cronológica), ausência, alertas de fidelidade |
+| `contagem.ts` | Conferência da contagem por status com o painel (I10): funções puras |
 | `politica-incremental.ts` | Intervalo do próximo ciclo do incremental (função pura, testada sozinha) |
 | `mudanca.ts` | Detecção de mudança técnica no portal (sinais estruturais, persistência, alertas) |
 | `fila.ts` | `fila_detalhes`: dedupe, LEAST, versão, backoff por item, `esgotada` |
@@ -48,17 +49,27 @@ O processo nunca sai por causa do portal: sair faria o Compose reiniciá-lo em l
 
 ## Sincronização
 
-O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4).
+O escalonador faz uma unidade de trabalho por vez (concorrência 1): a ordem de aplicação depende de ser serial. Prioridades: detalhe pedido pela interface (fila 0) > ciclo do incremental > detalhes de mudanças (fila 1) > próxima página da fase A > demais detalhes (fila 2–4) > varredura de reconciliação.
 
 **Ritmo do incremental** (política `proximoIntervalo`, em `politica-incremental.ts`). A espera começa no fim do ciclo anterior. São ~30 s em repouso e ~10 s se `atividade_interface.ativa_em` tem menos de 30 s ou houve mudança nos últimos 2 min. O mínimo é 10 s, com jitter só para cima (até +20%). `MODO_COLETOR=repouso` dobra o intervalo. A interface que abre durante a espera pode antecipar o ciclo. As variáveis de configuração estão em [`src/config.ts`](src/config.ts).
 
 **Mudança técnica no portal** (`mudanca.ts`): `400 cliente_nao_suportado`, `404 {"detail": "Not Found"}` numa rota de dados que já respondeu, 200 sem `itens`/`total`, ou a maioria dos itens de uma página com o mesmo campo fora do contrato. Três sinais seguidos em ≥ 1 min, com outra rota saudável (exceto `cliente_nao_suportado`), abrem o alerta `mudanca_no_portal:<rota>` e um log explícito; a rota voltando ao normal o resolve. `Deprecation`/`Sunset` → `portal_descontinuacao`. Indisponibilidade (rede, timeout, 5xx, 503, 429) nunca é sinal. Prefixo dos dados e `X-RC-Client` vêm de `PORTAL_PREFIXO_DADOS` (`/v2`) e `PORTAL_CLIENTE` e aparecem no log de partida.
 
 - **Fase A** usa `ordenar=-criado_em`, o `por_pagina` devolvido e `visto_varredura` em cada entrega. A autoverificação compara os códigos distintos com o `total` e pode fazer até três passadas complementares. A contagem de passadas e o offset sobrevivem ao reinício. A conferência com o painel fica na reconciliação da etapa 9.
-- **Fila (fase B).** Históricos de não finais têm prioridade 2 e os de finais, 3, com os mais recentes primeiro. Um 404 de entrega inexistente sinaliza uma candidata a ausente. Falha do portal adia sem gastar tentativa do item. Após seis falhas do item, a versão fica `esgotada`. Toda tentativa confere a versão antes de alterar a fila.
+- **Fila (fase B).** Históricos de não finais têm prioridade 2 e os de finais, 3, com os mais recentes primeiro; a reconciliação usa a 4. Só o 404 `{"erro":"nao_encontrado"}` é entrega inexistente (404 em HTML ou sem corpo é falha comum). Falha do portal adia sem gastar tentativa do item. Após seis falhas do item, a versão fica `esgotada`. Toda tentativa confere a versão antes de alterar a fila.
 - **Incremental:** `ordenar=-atualizado_em&atualizado_desde=marca − margem` (`MARGEM_INCREMENTAL_S`, padrão 300); a marca começa no relógio do portal no início da carga e avança para o maior `atualizado_em` visto, **limitada pelo `Date` do portal**.
 - **Gravação:** o bruto vem da lista; `sincronizado_em` só anda com mudança visível; regressão de `atualizado_em` é confirmada pelo detalhe antes de aplicar (o portal vence, com alerta).
-- **Não pega (etapa 9):** mudança sem avanço de `atualizado_em` e ocorrência retroativa além da margem.
+- **Ordem do histórico (é nossa, não do portal):** guardado sempre por `ocorrido_em`, desempate estável pela ordem recebida (uma sequência inteira decrescente é desinvertida antes). Fora de ordem é só log (`histórico recebido fora da ordem cronológica`) e o contador `historicos_reordenados`, nunca alerta. `historico_inicio` (I7) continua; `historico_reescrito` (I8) só quando um evento guardado **sumiu**; inserção no meio não é reescrita. O histórico fica pendente se a `ultima_ocorrencia` da lista **não está** nele (estar presente basta: uma retroativa anunciada como última fica antes, em ordem). Na partida, os alertas da regra antiga são resolvidos.
+
+## Reconciliação (etapa 9)
+
+Pega o que o incremental não vê: campo corrigido sem ocorrência, ocorrência retroativa (no fim ou no meio do histórico), entrega removida e contagem diferente do painel. Começa depois da carga inicial (fila 2–3 vazia), a cada `RECONCILIACAO_INTERVALO_S` desde o fim da anterior ou quando a interface grava `atividade_interface.reconciliar_pedido_em`. Custo: páginas da lista + não finais + 1 painel (~75 requisições contra o real).
+
+1. **Leitura** (`varredura_etapa = 'lendo'`): a lista inteira por `-criado_em`, com estado próprio (`varredura_offset`, `varredura_total_inicial`, passadas; nunca mexe em `marca_incremental`). Página que falha é relida no mesmo offset, também depois de reinício. Completa = autoverificação (até 3 passadas complementares). Hash diferente com histórico pendente → detalhe (prioridade 4, sem reabrir `esgotada`); sem pendência, a lista já corrige.
+2. **Candidatas** (`'candidatas'`): relê o detalhe de todas as não finais. Só se a leitura foi completa, candidatas = não ausentes com `visto_em` < início (relógio do banco). Trava: lista com `total` 0 ou candidatas > 5% da base → nenhuma marcada, alerta `varredura_suspeita`. Detalhe 404 `nao_encontrado` de uma candidata → `ausente_no_portal`, alerta `ausente:<código>`. Decide pelo estado, nunca pelo motivo do item; o 404 de quem não é candidata só vai para o log. Qualquer leitura que devolva a entrega (lista ou detalhe 200) limpa a marca.
+3. **Painel** (`'painel'`), logo depois de um ciclo do incremental: `por_status` de `/painel/resumo` contra a contagem das não ausentes. `contagem_divergente` só com a mesma divergência em 2 varreduras seguidas; a igualdade resolve.
+
+Ao concluir, grava `ultima_reconciliacao_em` e `ultima_reconciliacao_resumo` (`entregas`, `divergencias`, `candidatas`, `ausentes_marcadas`, `painel_confere`, `duracao_s`). Mais de 30 min sem concluir: descartada, sem marcar nada. **Limitação:** as finais não são relidas, então uma ocorrência inserida no meio do histórico de uma entrega final só aparece quando alguém a abre na interface (nenhum caso em 2.015 históricos reais).
 
 ## Limitador
 
@@ -86,7 +97,7 @@ O login é classificado pelo **código** antes do status (o status do real é hi
 
 ## Testes
 
-`apps/coletor/test/` roda contra o portal falso in-process (`cenarios.test.ts`: etapa 7, critério I11), um servidor mínimo (`servidorStub`, para respostas que o falso não produz) e um Postgres de teste (`DATABASE_URL_TESTE`; cada teste ganha um banco próprio, cópia de um modelo migrado). Sem a variável, os testes com banco são pulados. Integração do schema: `packages/banco/test/`.
+`apps/coletor/test/` roda contra o portal falso in-process (`cenarios.test.ts`: etapa 7, critério I11; `reconciliacao*.test.ts`: etapa 9), um servidor mínimo (`servidorStub`, para respostas que o falso não produz) e um Postgres de teste (`DATABASE_URL_TESTE`; cada teste ganha um banco próprio, cópia de um modelo migrado). Sem a variável, os testes com banco são pulados. Integração do schema: `packages/banco/test/`.
 
 ```bash
 docker run -d --name rc-coletor-pg -p 127.0.0.1:5546:5432 -e POSTGRES_USER=rotacerta \

@@ -11,7 +11,7 @@
  *   item volta correto. Um item nunca derruba a página (cada um numa savepoint);
  * - `sincronizado_em = now()` SÓ quando muda algo visível (hash, histórico, `historico_pendente`,
  *   `formato_inesperado`, `ausente_no_portal`); `visto_em` (e `visto_varredura`) sempre;
- * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista ≠ última guardada;
+ * - `historico_pendente` = `atualizado_em ≠ historico_ate` OU `ultima_ocorrencia` da lista fora do histórico guardado;
  * - `atualizado_em` que regride na lista NÃO é aplicado: pede-se o detalhe (prioridade 1). Se o detalhe
  *   confirmar, o portal vence (o detalhe é aplicado como estado) e o log e um alerta registram;
  * - histórico substituído por inteiro, na mesma transação da entrega, SEMPRE em ordem cronológica
@@ -178,7 +178,8 @@ interface Existente extends Tipadas {
   formato_inesperado: boolean;
   campos_invalidos: string[];
   ausente_no_portal: boolean;
-  ultima_guardada: unknown;
+  /** Brutos das ocorrências guardadas (para saber se a `ultima_ocorrencia` da lista já está no histórico). */
+  guardadas: unknown[] | null;
 }
 
 async function lerExistente(tx: Sql, codigo: string): Promise<Existente | undefined> {
@@ -187,7 +188,7 @@ async function lerExistente(tx: Sql, codigo: string): Promise<Existente | undefi
       e.origem_cidade, e.origem_uf, e.peso_kg, e.volumes, e.valor_mercadoria, e.valor_frete, e.status,
       e.previsao_entrega, e.entregue_em, e.criado_em, e.atualizado_em, e.ultima_ocorrencia,
       e.hash_lista, e.historico_ate, e.historico_pendente, e.formato_inesperado, e.campos_invalidos, e.ausente_no_portal,
-      (select o.bruto from ocorrencias o where o.codigo_rastreio = e.codigo_rastreio order by o.seq desc limit 1) as ultima_guardada
+      (select array_agg(o.bruto order by o.seq) from ocorrencias o where o.codigo_rastreio = e.codigo_rastreio) as guardadas
     from entregas e where e.codigo_rastreio = ${codigo}
     for update`;
   return l;
@@ -222,10 +223,19 @@ function pegarTipadas(e: Existente | undefined): Tipadas {
 
 const mesmoInstante = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
-function pendenteDe(t: Tipadas, historicoAte: Date | null, ultimaGuardada: unknown): boolean {
+/**
+ * O histórico guardado está atrasado em relação ao que a lista anuncia? Sim se `atualizado_em` difere
+ * do `historico_ate`, ou se a `ultima_ocorrencia` da lista NÃO ESTÁ no histórico guardado. Basta estar
+ * presente, não precisa ser a última: guardamos em ordem cronológica, e a última anunciada pelo
+ * portal pode ser uma ocorrência retroativa que, ordenada, fica antes de outras. (Exigir que fosse a
+ * última deixaria essa entrega pendente para sempre, pedindo o detalhe a cada 5 s.)
+ */
+function pendenteDe(t: Tipadas, historicoAte: Date | null, guardadas: readonly unknown[] | null): boolean {
   if (!historicoAte) return true;
   if (!mesmoInstante(t.atualizado_em, historicoAte)) return true;
-  return chaveOcorrencia(t.ultima_ocorrencia) !== chaveOcorrencia(ultimaGuardada);
+  if (t.ultima_ocorrencia === null || t.ultima_ocorrencia === undefined) return false;
+  const chave = chaveOcorrencia(t.ultima_ocorrencia);
+  return !(guardadas ?? []).some((o) => chaveOcorrencia(o) === chave);
 }
 
 export interface ResultadoLista {
@@ -297,7 +307,7 @@ export async function gravarDaLista(tx: Sql, bruto: unknown, varreduraId: number
   const t: Tipadas = { ...antes, ...v.novas };
   const formato = v.invalidos.length > 0;
   const hash = hashEntregaLista(bruto);
-  const pendente = pendenteDe(t, existente?.historico_ate ?? null, existente?.ultima_guardada);
+  const pendente = pendenteDe(t, existente?.historico_ate ?? null, existente?.guardadas ?? null);
   const mudou = !existente || existente.hash_lista !== hash;
   const visivel =
     mudou ||
@@ -496,8 +506,8 @@ export async function gravarDetalhe(
     } else if (primeira) {
       resolvidos.push(`historico_inicio:${codigo}`);
     }
-    // `historico_ordem` deixou de ser alerta (a ordem é nossa); a última ocorrência ordenada diferente
-    // da `ultima_ocorrencia` da lista continua marcando o histórico como pendente (pendenteDe).
+    // `historico_ordem` deixou de ser alerta (a ordem é nossa); uma `ultima_ocorrencia` da lista que
+    // não está no histórico continua marcando o histórico como pendente (pendenteDe).
     resolvidos.push(`historico_ordem:${codigo}`);
     if (resolvidos.length > 0) {
       await tx`update alertas set resolvido_em = now() where chave = any(${tx.array(resolvidos)}) and resolvido_em is null`;
@@ -508,7 +518,7 @@ export async function gravarDetalhe(
     const [atual] = await tx<{ atualizado_em: Date | null; ultima_ocorrencia: unknown; historico_pendente: boolean }[]>`
       select atualizado_em, ultima_ocorrencia, historico_pendente from entregas where codigo_rastreio = ${codigo}`;
     const t = { ...pegarTipadas(undefined), atualizado_em: atual!.atualizado_em, ultima_ocorrencia: atual!.ultima_ocorrencia };
-    const pendente = pendenteDe(t, historicoAte, historico.at(-1) ?? null);
+    const pendente = pendenteDe(t, historicoAte, historico);
     const visivel = mudouHistorico || pendente !== atual!.historico_pendente || provisoria || regressaoConfirmada;
     await tx`
       update entregas set historico_ate = ${historicoAte}, historico_sincronizado_em = now(),

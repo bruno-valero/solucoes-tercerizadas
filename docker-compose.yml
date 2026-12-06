@@ -75,6 +75,7 @@ services:
       PORTAL_PREFIXO_DADOS: ${PORTAL_PREFIXO_DADOS:-}
       PORTAL_CLIENTE: ${PORTAL_CLIENTE:-}
       MARGEM_INCREMENTAL_S: ${MARGEM_INCREMENTAL_S:-}
+      RECONCILIACAO_INTERVALO_S: ${RECONCILIACAO_INTERVALO_S:-}
     depends_on:
       migrar:
         condition: service_completed_successfully

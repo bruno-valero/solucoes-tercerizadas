@@ -275,7 +275,7 @@ describe("ordem do histórico: sempre cronológica, sem alerta (decisão do cand
     assert.deepEqual(await abertos(codigo), []);
   });
 
-  it("retroativa acrescentada no fim: entra na posição cronológica; não é reescrita; a última da lista difere → pendente", async () => {
+  it("retroativa acrescentada no fim: entra na posição cronológica; não é reescrita; não fica pendente (a última da lista está no histórico)", async () => {
     const { codigo, resumo } = await nova(B);
     await gravarDetalhe(b.sql, { ...resumo, ocorrencias: [R, A, B] });
     // O portal acrescenta MEIO no fim do histórico e o anuncia como a última (I4 com data retroativa).
@@ -285,7 +285,11 @@ describe("ordem do histórico: sempre cronológica, sem alerta (decisão do cand
     assert.equal(r.ordemRecebida, "misturada");
     assert.deepEqual(await guardado(codigo), [R, A, MEIO, B]);
     assert.ok(!r.alertas.includes(`historico_reescrito:${codigo}`), "inserção não é reescrita");
-    assert.equal(r.pendente, true, "a última ordenada (B) difere da última da lista (MEIO)");
+    assert.equal(r.pendente, false, "a última anunciada (MEIO) está no histórico, mesmo sem ser a última em ordem");
+    // A lista anunciando uma ocorrência que o histórico guardado ainda não tem → pendente.
+    const seguinte = { tipo: "saiu_para_entrega", descricao: "Saiu", local: "Recife/PE", ocorrido_em: "2026-12-04T11:00:00-03:00" };
+    const r2 = await gravarDaLista(b.sql, { ...comRetroativa, atualizado_em: seguinte.ocorrido_em, ultima_ocorrencia: seguinte }, null);
+    assert.equal(r2!.pendente, true);
   });
 
   it("inserida no meio (ocorrencia_no_meio): não é reescrita", async () => {

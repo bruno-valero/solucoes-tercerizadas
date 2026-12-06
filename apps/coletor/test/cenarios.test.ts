@@ -4,17 +4,21 @@
  * sem lacunas nem duplicatas. As falhas são injetadas DURANTE a carga sempre que faz sentido.
  *
  * O tempo dos dados do falso é manual (`controle.avancar`): mudanças acontecem quando o teste manda.
- * A retomada da fase A depois de um reinício está em `sincronizacao.test.ts`.
+ * A retomada da fase A depois de um reinício está em `sincronizacao.test.ts`; a reconciliação (mudança
+ * silenciosa, remoções, painel), em `reconciliacao*.test.ts`.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { OpcoesPortalFalso } from "../../portal-falso/src/index.ts";
 import {
+  ausentes,
+  comReconciliacao,
   criarAmbiente,
   divergencias,
   esperarAte,
   esperarConvergencia,
   esperarModo,
+  esperarVarredura,
   modoAtual,
   PULAR,
   RAPIDO,
@@ -78,10 +82,10 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
     });
   });
 
-  it("remoção acima do cursor: a autoverificação detecta o salto e faz a passada complementar", async () => {
+  it("remoção acima do cursor: a autoverificação detecta o salto e faz a passada complementar; a reconciliação marca a removida", async () => {
     let removida = "";
     const amb = await criarAmbiente({ totalGeradas: 150 });
-    const c = rodarColetor(amb, DURANTE_A_CARGA);
+    const c = rodarColetor(amb, comReconciliacao(DURANTE_A_CARGA));
     try {
       await noMeioDaCarga(amb, 40);
       // A mais recente por criado_em: está na página 1, já lida.
@@ -92,7 +96,11 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
       assert.ok(amb.log.linhas.some((l) => /passada complementar/.test(l)), "passada complementar");
       assert.ok(amb.log.linhas.some((l) => /autoverificação ok/.test(l)));
       const [{ n }] = await amb.banco.sql<{ n: number }[]>`select count(*) as n from entregas`;
-      assert.equal(n, amb.portal.controle.estado().entregas + 1, "a removida continua no banco (ausência é da reconciliação, etapa 9)");
+      assert.equal(n, amb.portal.controle.estado().entregas + 1, "a removida continua no banco, marcada");
+      // A primeira varredura depois da carga não a vê: candidata → 404 nao_encontrado → ausente (etapa 9).
+      await esperarVarredura(amb, 0);
+      assert.deepEqual(await ausentes(amb), [removida]);
+      assert.deepEqual(await divergencias(amb), [], "I11 com a removida marcada como ausente");
     } finally {
       try { await c.parar(); } finally { await amb.fechar(); }
     }
@@ -226,20 +234,5 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
       },
       { coletor: { ...DURANTE_A_CARGA, intervalos: { cicloMs: 100, contaMs: 200, esperaMs: 200, lockMs: 100, erroBaseMs: 50, erroTetoMs: 200 } } },
     );
-  });
-
-  it("mudança silenciosa (sem avanço de atualizado_em): o incremental NÃO vê; coberta pela reconciliação (etapa 9)", async () => {
-    const amb = await criarAmbiente({ totalGeradas: 150 });
-    const c = rodarColetor(amb, RAPIDO);
-    try {
-      await esperarConvergencia(amb);
-      const m = amb.portal.controle.dados.mudancaSilenciosa({ campo: "destinatario.nome" });
-      const listas = amb.requisicoes("lista");
-      await esperarAte(() => amb.requisicoes("lista") >= listas + 5, 10_000, "ciclos do incremental");
-      // Esperado, não falha: a divergência fica até a reconciliação por hash (etapa 9) passar.
-      assert.deepEqual(await divergencias(amb), [`${m.codigo}: campos do contrato diferentes`, `${m.codigo}: colunas tipadas diferentes`]);
-    } finally {
-      try { await c.parar(); } finally { await amb.fechar(); }
-    }
   });
 });
