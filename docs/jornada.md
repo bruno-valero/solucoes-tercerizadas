@@ -555,3 +555,28 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
   - **a I8 foi redefinida:** "histórico reescrito" só quando um evento guardado **some**. Inserção no meio não é reescrita. Isso também resolve os 33 falsos positivos.
 - **Por quê:** a regra de reconhecimento só cobria um caso. O princípio "a ordem é nossa" cobre todos (invertido, misturado, retroativo) e fica mais simples de explicar na demo: "não confio na ordem que o portal manda; ordeno, e o log mostra quando veio fora de ordem".
 - **Execução:** repassada ao agente da etapa 9, que trabalha nos mesmos arquivos, com testes para cada caso.
+
+## 30. Etapa 9 implementada: decisões fora do plano, revisão e correções
+
+- **Execução:** um agente Opus, em cópia isolada, implementou a etapa 9 e a ordem do histórico (entrada 29). Ele foi interrompido pelo limite de uso e retomado depois do reinício do limite.
+  - **Teste ponta a ponta no Docker isolado** (1.862 entregas). Foram provocados uma remoção, uma mudança sem ocorrência, uma ocorrência no meio do histórico, 503 em 16% das requisições e um painel divergente. Todos foram detectados, e os alertas se resolveram ao desfazer.
+  - **Integração:** no main, a suíte completa passou 461 de 461.
+- **Decisões do agente fora do plano** (registradas com autorização do candidato):
+  - **Histórico pendente por presença.** A regra do plano dizia: "última do histórico ordenado ≠ `ultima_ocorrencia` da lista → pendente". Ao pé da letra, uma ocorrência retroativa anunciada como última ficaria pendente para sempre, com o detalhe pedido a cada 5 s; dois cenários existentes falharam por isso. Agora o histórico fica pendente só se a `ultima_ocorrencia` da lista **não está** no histórico guardado. O Opus, na revisão, confirmou que é seguro: um evento novo silencioso continua sendo pego.
+  - **Primeira varredura logo depois da carga inicial,** e não um intervalo depois dela.
+  - **O painel não espera a releitura das não finais.** Essas releituras não mudam a contagem; o log diz "na fila para releitura".
+  - **Varredura incompleta** (a autoverificação não fecha depois de 3 passadas): segue para o painel sem marcar nenhuma ausência e grava `completa: false`.
+  - **Contagens do resumo só em memória:** zeram se o coletor reiniciar no meio da varredura.
+  - **O teste da contagem usa a falha `painel_divergente`** em vez de alterar uma linha do banco, porque a própria varredura corrigiria a linha antes de ler o painel.
+  - **Reconciliação desligada no preset rápido dos testes antigos,** que contam detalhes; os testes novos a ligam.
+- **Revisão (Haiku × Sonnet × Opus):** nenhum problema importante, então não houve segunda rodada. Achados menores, todos corrigidos pelo mesmo agente:
+  - painel fora por muito tempo prendia a varredura, que repetia a consulta a cada ciclo; agora conclui com "painel não lido" depois de uma tentativa;
+  - o descarte da varredura e o "leitura completa" ficavam só em memória; foram para o banco (migração 0004);
+  - um detalhe sempre pendente nunca esgotava e, se fosse da carga, bloqueava a reconciliação. **Escolha do agente:** espera dobrando (5 s, 10 s, 20 s…), esgotado na 6ª leitura (~2,5 min); volta se a entrega mudar ou a interface pedir;
+  - o alerta de contagem ficava com a divergência antiga. **Escolha do agente:** resolver quando a divergência muda; reabre na 2ª varredura com a divergência nova, porque o alerta significa "a mesma divergência persistiu";
+  - o contador `historicos_reordenados` disparava a cada releitura; agora só quando o histórico guardado muda;
+  - cinco testes podiam passar sem provar o que diziam; foram reforçados, e entrou o caso que faltava (404 em HTML no detalhe de uma candidata).
+- **Falso achado de um revisor:** o Haiku apontou que as candidatas a ausente reabrem itens esgotados. É intencional: só o detalhe confirma a ausência, e o custo é limitado a 5% da base, uma vez por varredura. Ficou um comentário no código.
+- **Depois das correções:** a suíte completa teve 3 falhas por tempo esgotado.
+  - Duas passam sozinhas: os prazos dos testes eram curtos para a máquina carregada.
+  - Uma (empates instáveis de `criado_em`) se repetiu com outra semente e a máquina ociosa. Está em investigação pelo agente.
