@@ -8,7 +8,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 
 - **Ensaio** (etapa 13) **cedo**, longe da hora da demo: clone limpo, `.env` preenchido, `make do-zero` cronometrado contra o portal real. Anotar o tempo da lista e dos históricos (o log `[detalhes]` mostra a estimativa).
 - **Logins:** cada `make zerar` apaga a sessão e gasta um login; o coletor se limita a 5 por hora e o limite real do portal é desconhecido. No máximo um `zerar` por hora, contando os do ensaio.
-- **Pendências que mudam este roteiro:** a etapa 9 (reconciliação) e o README final com a sequência exata de comandos (`make env`, preencher o `.env`, `make zerar`, `make local`).
+- **Sequência de comandos:** a do [README](../README.md#subir-do-zero) (`make env`, preencher o `.env`, `make zerar`, `make local`).
 - **Tela:** o terminal do `make local` já mostra os logs do coletor (`make logs` reabre se fechar). No navegador: a nossa interface (`http://localhost:3000`), a página **Sincronização** dela e o portal real, para comparar lado a lado.
 - **Contingência pronta:** `make falso` ensaiado, com a imagem já construída (sem build na hora).
 
@@ -54,16 +54,18 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Senha trocada (`credenciais_invalidas`) | modo **parado**: não insiste. Corrigir o `.env` e reiniciar o coletor | `[coletor] modo parado: …` |
 | **Dados e evolução** | | |
 | Entrega nova ou mudança de status, inclusive muitas de uma vez | o incremental pagina até a marca e enfileira os históricos | `[incremental] N mudança(s) (N nova(s)): …; e mais N` |
-| Ocorrência com data retroativa | dentro da margem (5 min): pega; além dela, só a reconciliação (etapa 9) | — |
+| Ocorrência com data retroativa | dentro da margem (5 min): o incremental pega; além dela, a reconciliação (hash da lista e releitura das não finais) | `[reconciliacao] CÓDIGO: campos diferentes na lista (hash); histórico na fila` |
 | Data no futuro | a marca fica limitada ao relógio do portal | `[incremental] atualizado_em no futuro visto; marca limitada ao relógio do portal` |
 | Campo ou tipo novo (visto no real: `canal_venda` e dois tipos de ocorrência) | grava no bruto sem quebrar nem rebuscar tudo | nenhum: é o comportamento normal |
 | Versão da API ou cliente exigido muda | detecta em 1 a 2 min (3 sinais seguidos, com outra rota saudável) | `[portal] o portal parece ter mudado na rota …`; faixa vermelha; ajustar `PORTAL_PREFIXO_DADOS`/`PORTAL_CLIENTE` e reiniciar o coletor |
 | Descontinuação anunciada (`Deprecation`/`Sunset`) | avisa e segue | `[portal] aviso: o portal anunciou descontinuação…` |
 | Coletor reiniciado | reaproveita a sessão e retoma a carga | `[sessao] sessão salva reaproveitada…`; `[carga] retomando a carga inicial no offset N` |
 | Banco reiniciado | readquire o lock, sem login (aparece um erro barulhento no log, esperado) | `[guarda] o lock do coletor se perdeu…`; `lock readquirido` |
-| Mudança sem ocorrência; entrega removida | **não detectado até a etapa 9** | — |
+| Mudança sem ocorrência | a reconciliação compara o hash dos campos do contrato | `[reconciliacao] CÓDIGO: campos diferentes na lista (hash); corrigida` |
+| Entrega removida | não vista na varredura completa + 404 do detalhe → marcada ausente (continua na base, com aviso); reaparecendo, a marca some | `[reconciliacao] CÓDIGO ausente no portal (404 do detalhe depois de uma varredura completa)` |
+| Contagem diferente do painel | alerta só se a mesma divergência se repetir em 2 varreduras | `[reconciliacao] contagem diferente do painel pela 2ª varredura seguida: …` |
 
-**Se a equipe provocar o que a etapa 9 cobre antes de ela estar pronta:** "Isso o incremental não vê, porque o portal não avança `atualizado_em`. A reconciliação por varredura e hash está planejada ([`plans/09-reconciliacao.md`](plans/09-reconciliacao.md)) e é o próximo passo."
+**Para não esperar os 15 min:** o botão "Reconciliar agora" da página Sincronização começa uma varredura (`[reconciliacao] varredura N começando (pedida pela interface)`); ela leva de 1 a 2 min contra o real.
 
 ## Plano B
 

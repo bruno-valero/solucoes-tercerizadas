@@ -6,7 +6,8 @@
  *   TIMEOUT_MS        prazo de cada requisição (padrão 15000)
  *   TIMEOUT_AUTH_MS   prazo do login e da renovação (padrão 30000)
  *   LOGINS_POR_HORA   orçamento de logins (padrão 5)
- *   MODO_COLETOR      demo (incremental a cada 5–10 s) ou repouso (30–60 s); padrão demo
+ *   MODO_COLETOR      demo (incremental ~10 s com a interface aberta, ~30 s sem ela) ou repouso
+ *                     (o dobro); padrão demo
  *   INCREMENTAL_*_S, INTERFACE_ATIVA_JANELA_S, MUDANCA_RECENTE_JANELA_S  ritmo do incremental (politica-incremental.ts)
  *   PORTAL_PREFIXO_DADOS  prefixo das rotas de dados (padrão /v2)
  *   PORTAL_CLIENTE    valor do X-RC-Client (padrão portal-web/3.4.1)
