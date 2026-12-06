@@ -32,8 +32,8 @@ const ALERTAS = new Map<string, { titulo: string; impacto: string; tom: TomDoAle
     tom: "alerta",
   }],
   ["historico_reescrito", {
-    titulo: "Histórico modificado pelo portal",
-    impacto: "O histórico recebido mudou em relação ao que já estava registrado na base.",
+    titulo: "Evento sumiu do histórico",
+    impacto: "Um evento que já estava registrado não veio mais no histórico do portal. A base passou a seguir o portal; os detalhes mostram o que sumiu.",
     tom: "alerta",
   }],
   ["historico_inicio", {
@@ -41,9 +41,26 @@ const ALERTAS = new Map<string, { titulo: string; impacto: string; tom: TomDoAle
     impacto: "O primeiro evento não corresponde ao registro esperado da entrega.",
     tom: "alerta",
   }],
+  // Regra antiga: a ordem recebida não é mais alerta (o coletor ordena e só registra no log).
+  // Fica para os alertas antigos guardados continuarem legíveis; o coletor os resolve na partida.
   ["historico_ordem", {
-    titulo: "Divergência na sequência do histórico",
-    impacto: "Há eventos fora da ordem de datas ou o último evento diverge do resumo enviado pelo portal.",
+    titulo: "Sequência do histórico (regra antiga)",
+    impacto: "Alerta de uma regra que não existe mais: o coletor passou a ordenar o histórico por data e o resolveu automaticamente.",
+    tom: "neutro",
+  }],
+  ["ausente_no_portal", {
+    titulo: "Entrega ausente no portal",
+    impacto: "A entrega não apareceu na varredura completa e o detalhe respondeu que ela não existe. A base mantém os dados guardados; a marca some se ela reaparecer.",
+    tom: "alerta",
+  }],
+  ["varredura_suspeita", {
+    titulo: "Varredura suspeita: nenhuma ausência marcada",
+    impacto: "A varredura deixou de ver entregas demais de uma vez (ou o portal informou zero entregas). Por segurança, nenhuma foi marcada como ausente.",
+    tom: "alerta",
+  }],
+  ["contagem_divergente", {
+    titulo: "Contagem diferente do painel do portal",
+    impacto: "A contagem por status da base difere do painel do portal com a mesma diferença em duas varreduras seguidas. Os detalhes mostram os status afetados.",
     tom: "alerta",
   }],
 ]);
