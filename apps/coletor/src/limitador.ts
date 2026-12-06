@@ -2,14 +2,18 @@
  * Limitador global: TODA requisição ao portal passa por aqui.
  *
  * - Concorrência 1: uma requisição por vez (ordem de aplicação garantida, `Remaining` coerente).
- * - Intervalo mínimo entre requisições, ajustado pelos cabeçalhos: no máximo `fracao` (50%) do
- *   limite que o portal anuncia, e nunca mais que `ritmoMaximo` (10 req/s), sem rajadas. O limite e a janela são lidos dos cabeçalhos a cada resposta, porque o
- *   portal já mudou de 20 para 40 por janela durante a semana: nada fica fixo no código.
- *     limite  = X-RateLimit-Limit (o último visto)
- *     janela  ≈ maior X-RateLimit-Reset recente (segundos até a janela reiniciar; logo depois do
- *               reinício ele vale a janela inteira). Se o valor parecer uma data Unix, é convertido.
+ * - Intervalo mínimo entre requisições, ajustado pelos cabeçalhos, sem rajadas e nunca mais que
+ *   `ritmoMaximo` (10 req/s). O limite e o `Reset` são lidos a cada resposta, porque o portal já
+ *   mudou de 20 para 40 durante a semana: nada fica fixo no código.
+ *     limite  = X-RateLimit-Limit (o último visto): o tamanho da cota
+ *     janela  = maior X-RateLimit-Reset recente. No portal real (sonda de 06/12) o `Reset` NÃO é a
+ *               contagem regressiva de uma janela fixa: é o tempo até a cota encher de novo, ~1,5 s
+ *               por pedido usado (a cota se recompõe a ~40 por minuto). Se o valor parecer uma
+ *               data Unix, é convertido; tem teto de 60 s, para um valor absurdo não travar o coletor.
  *     ritmo   = min(10, fracao × limite / janela)   →   intervalo entre requisições = 1 / ritmo
- *     (o `Reset` lido tem teto de 60 s: um valor absurdo não trava o coletor)
+ *   Como o `Reset` cresce com o uso, o ritmo cai até igualar a recomposição da cota: em regime, o
+ *   coletor anda na vazão sustentável do portal (~0,67 req/s) com `fracao` (metade) da cota sempre
+ *   guardada. Se outro cliente gastar a cota, o `Reset` sobe e o coletor cede sozinho.
  * - Antes de conhecer os cabeçalhos (as rotas /auth e /conta não os mandam), usa um ritmo
  *   inicial conservador.
  * - Se `Remaining` ficar baixo (outro cliente, como o navegador da equipe, gastando a mesma
@@ -120,14 +124,14 @@ export class Limitador {
       this.#ritmoAnunciado = ritmo;
       this.#log(
         "limite",
-        `portal anuncia ${this.limite} requisições por ~${this.janelaS} s: ritmo ajustado para ` +
-          `${ritmo.toFixed(1).replace(".", ",")} req/s (${Math.round(this.#fracao * 100)}% do limite)`,
+        `cota de ${this.limite} requisições, ~${this.janelaS} s para recompor: ritmo ajustado para ` +
+          `${ritmo.toFixed(1).replace(".", ",")} req/s (${Math.round(this.#fracao * 100)}% da cota nesse tempo)`,
       );
     }
     if (limite !== null && restante !== null && reset !== null && restante <= Math.max(1, Math.floor(limite * 0.1))) {
       const ms = Math.ceil(reset * 1000);
       if (Date.now() + ms > this.#pausaAte) {
-        this.#log("limite", `restam ${restante} de ${limite} na janela: pausa de ${duracao(ms)} até o reinício`);
+        this.#log("limite", `restam ${restante} de ${limite} na cota: pausa de ${duracao(ms)}, até ela encher (Reset)`);
       }
       this.pausar(ms);
     }

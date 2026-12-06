@@ -19,7 +19,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Subir do zero | `make zerar` e `make local` (~30 s com a imagem em cache; medir o build no ensaio) | "Uma imagem, quatro serviços: banco, migração, API com a interface, e o coletor, o único que fala com o portal" |
 | Login | `[sessao] login nº 1` | "A sessão fica no banco: um reinício não gasta login; o cookie troca a cada renovação e é regravado na hora" |
 | Lista completa | `[carga] página x/y…` e `[carga] autoverificação ok: N entregas distintas vistas ≥ total N` | "Paginação por offset em ordem **decrescente** de `criado_em`: uma entrega nova vai para o topo já lido e faz no máximo uma releitura (o upsert absorve), nunca um salto. A autoverificação confere o total" |
-| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, a **50% do limite** que o portal anuncia. No ensaio levou 83 min para 2.280 históricos (~0,5/s); enquanto isso a interface já mostra todas as entregas" |
+| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, no ritmo em que a cota do portal se recompõe (~40 por minuto), com metade dela guardada. No ensaio levou 83 min para 2.280 históricos (~0,5/s); mais rápido só passando do limite. Enquanto isso a interface já mostra todas as entregas" |
 | Abrir uma entrega durante a carga | "Buscando histórico…" e o histórico aparece em segundos | "Ao abrir, o histórico dela fura a fila" |
 | Em dia | `[incremental] N mudança(s): CÓDIGO status → status` e o destaque da linha | "A cada ~10 s com a tela aberta (~30 s em repouso) pergunto ao portal só o que mudou, com `atualizado_desde`: normalmente uma página. Nesse regime, nunca mais que ~3 abas do próprio portal, que recarrega a lista a cada 30 s" |
 
@@ -38,8 +38,8 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Situação | O coletor faz | Log a apontar |
 |---|---|---|
 | **Limite e cota** | | |
-| Limite muda (visto no real: janela de 2 a 13 s) | ajusta o ritmo a 50% do anunciado | `[limite] portal anuncia 40 requisições por ~N s: ritmo ajustado…` |
-| Navegador da equipe gastando a mesma cota | pausa até a janela virar | `[limite] restam N de 40 na janela: pausa…` |
+| Cota sendo gasta (visto no real: o `Reset` cresce com o uso) | ritmo = metade da cota ÷ `Reset`; desacelera até a recomposição da cota | `[limite] cota de 40 requisições, ~N s para recompor: ritmo ajustado…` |
+| Navegador da equipe gastando a mesma cota | o `Reset` sobe e o coletor cede; com 10% restantes, pausa até a cota encher | `[limite] restam N de 40 na cota: pausa…` |
 | 429 (nunca visto no real) | espera `Retry-After`, senão `Reset`, senão backoff; pausa tudo | `[http] 429 em …: aguardando N s` |
 | **Indisponibilidade** | | |
 | 500 / `503 servico_indisponivel` intermitentes (vistos no real: 16% num período) | retenta com backoff; o histórico volta para a fila | `[saude] lista: ok → falhando (503 servico_indisponivel)` e depois `falhando → ok` |

@@ -24,7 +24,7 @@ As variáveis de ambiente e os padrões estão no cabeçalho de `src/principal.t
 | `500 {"erro":"erro_interno",...}` intermitente, na lista e no detalhe, com `X-RateLimit-*` | observado |
 | `503 {"erro":"servico_indisponivel",...}` em JSON, na lista e no detalhe, intermitente (16% das requisições num período), curado por retentativa | observado (só o código; o texto da mensagem é hipótese) |
 | 503 em HTML de manutenção | hipótese (inferido do bundle) |
-| `X-RateLimit-Limit` sempre 40; a janela (`X-RateLimit-Reset`) variou de ~2 s a ~13 s no mesmo dia, mudando de tempos em tempos | observado |
+| `X-RateLimit-Limit` sempre 40; o `X-RateLimit-Reset` variou de ~2 s a ~13 s no mesmo dia. A sonda de 06/12 mostrou o motivo: ele é o tempo até a cota encher e cresce ~1,5 s por pedido usado ([`portal.md`](../../docs/plano/portal.md#limite-de-requisições)). **O falso não reproduz isso:** imita com uma janela fixa de duração variável, que basta para testar `Reset`, `Retry-After` e 429, mas não a recomposição gradual | observado; aproximação no falso |
 | 429 (`limite_requisicoes`, `limite_excedido`) e `Retry-After` | hipótese (nunca recebido) |
 | Cabeçalhos `Deprecation` e `Sunset` | hipótese (nunca vistos) |
 | Estados `encerrado`/`liberado` sobre `/v2` | hipótese |

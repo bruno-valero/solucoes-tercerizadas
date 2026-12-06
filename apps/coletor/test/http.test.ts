@@ -67,7 +67,7 @@ describe("unidades sem rede", () => {
     const log = criarLogMemoria();
     const l2 = new Limitador(log);
     l2.observar(new Headers({ "x-ratelimit-limit": "40", "x-ratelimit-remaining": "2", "x-ratelimit-reset": "2" }));
-    assert.ok(log.linhas.some((x) => /restam 2 de 40 na janela: pausa/.test(x)), log.linhas.join("\n"));
+    assert.ok(log.linhas.some((x) => /restam 2 de 40 na cota: pausa/.test(x)), log.linhas.join("\n"));
   });
 });
 
@@ -90,7 +90,7 @@ describe("cliente HTTP contra o portal falso", { skip: PULAR }, () => {
       assert.equal(p.limitador.intervaloMs, 500);
       const c = await contadores(amb, p);
       assert.equal(c.erros_429 ?? 0, 0, "nenhum 429");
-      assert.ok(amb.log.linhas.some((l) => /portal anuncia 4 requisições por ~1 s: ritmo ajustado para 2,0 req\/s/.test(l)));
+      assert.ok(amb.log.linhas.some((l) => /cota de 4 requisições, ~1 s para recompor: ritmo ajustado para 2,0 req\/s/.test(l)));
     } finally {
       await amb.fechar();
     }

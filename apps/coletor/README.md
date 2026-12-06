@@ -73,7 +73,7 @@ Ao concluir, grava `ultima_reconciliacao_em` e `ultima_reconciliacao_resumo` (`e
 
 ## Limitador
 
-Uma requisição por vez, com um **intervalo mínimo entre requisições ajustado pelos cabeçalhos**: `intervalo = janela ÷ (50% × X-RateLimit-Limit)`, com a janela estimada pelo maior `X-RateLimit-Reset` recente (teto de 60 s), e nunca mais que 10 req/s. Antes do primeiro cabeçalho, 2 req/s. Com `Remaining` ≤ 10% do limite, pausa até o `Reset`. Um 429 pausa todas as requisições, e a pausa é aplicada antes de a próxima sair.
+Uma requisição por vez, com um **intervalo mínimo entre requisições ajustado pelos cabeçalhos**: `intervalo = janela ÷ (50% × X-RateLimit-Limit)`, com a janela estimada pelo maior `X-RateLimit-Reset` recente (teto de 60 s), e nunca mais que 10 req/s. No portal real, o `Reset` é o tempo até a cota encher e cresce com o uso ([`portal.md`](../../docs/plano/portal.md#limite-de-requisições)): o ritmo cai até igualar a recomposição da cota (~0,67 req/s), com metade dela guardada. Antes do primeiro cabeçalho, 2 req/s. Com `Remaining` ≤ 10% do limite, pausa até o `Reset`. Um 429 pausa todas as requisições, e a pausa é aplicada antes de a próxima sair.
 
 ## Reação a cada resposta
 

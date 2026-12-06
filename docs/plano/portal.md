@@ -22,7 +22,8 @@ Fatos **validados** ou **observados** em respostas reais. As evidências estão 
   - `envio_link` é segredo: nunca em log.
 - **Painel:** `GET /v2/painel/resumo` traz contagens por status e criadas por dia. Serve de auditor (I10) e de termômetro de crescimento.
 - **Limite e falhas:**
-  - Cabeçalhos `X-RateLimit-*` nas rotas `/v2`. **O valor mudou durante a semana:** 20 por janela com reset de 3–5 s às 19:30; **40 com reset de 2 s** às 21:20 (observado). O limite é sempre lido dos cabeçalhos, nunca fixado no código.
+  - Cabeçalhos `X-RateLimit-*` nas rotas `/v2`. **O valor mudou durante a semana:** 20 às 19:30 e **40** às 21:20 de 04/12 (observado). O limite é sempre lido dos cabeçalhos, nunca fixado no código.
+  - <a id="limite-de-requisições"></a>**Como a cota funciona** (sonda de 06/12, ~50 leituras de detalhe com o coletor parado): o `Reset` vale **~1,5 s por pedido usado** (1 usado → 2 s; 10 → 15 s; 15 → 23 s) e é o tempo até a cota encher de novo, não a contagem regressiva de uma janela fixa (observado). Pedindo 1 a cada 3 s, `Remaining` sobe 1 a cada 3 s; pedindo 1 por segundo, cai: a cota se recompõe a **~0,67 por segundo, ~40 por minuto** (inferido: um balde ou janela deslizante de 60 s). Confere com o ensaio do zero: 3.268 requisições ÷ 0,67/s = 82 min, medidos 83. A leitura anterior ("janela de 2 a 13 s") era nossa: o `Reset` só parecia uma janela porque usávamos pouco da cota.
   - 429 → "Muitas consultas em sequência" (texto do bundle; nunca recebido).
   - 503 em HTML = manutenção (inferido do bundle).
   - **500 `erro_interno` intermitente** (observado): duas falhas seguidas, e a mesma consulta funcionou 90 s depois.
