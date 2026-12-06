@@ -29,6 +29,13 @@ describe("fila de detalhes", { skip: PULAR }, () => {
       await f.enfileirar([{ codigo: "RC1", prioridade: 3, motivo: "carga" }]);
       [l] = await sql`select prioridade, versao from fila_detalhes`;
       assert.deepEqual({ ...l }, { prioridade: 2, versao: 2 }, "não rebaixa; incrementa a versão");
+      // Mesma prioridade com ordem menor: adianta dentro da prioridade (candidata a ausente antes das releituras).
+      await f.enfileirar([{ codigo: "RC1", prioridade: 2, ordem: -5, motivo: "ausencia" }]);
+      [l] = await sql`select ordem from fila_detalhes`;
+      assert.equal(l!.ordem, -5);
+      await f.enfileirar([{ codigo: "RC1", prioridade: 2, ordem: 3, motivo: "carga" }]);
+      [l] = await sql`select ordem from fila_detalhes`;
+      assert.equal(l!.ordem, -5, "ordem maior na mesma prioridade não atrasa");
       await f.enfileirar([{ codigo: "RC1", prioridade: 1, motivo: "incremental" }]);
       const item = (await f.proximo(0, 4))!;
       assert.equal(item.prioridade, 1);

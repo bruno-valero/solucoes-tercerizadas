@@ -106,11 +106,29 @@ describe("cenários (I11: base = portal)", { skip: PULAR }, () => {
     }
   });
 
+  // Com os grupos de empate do falso (muito maiores que os 2 pares do real), a fase A precisa de 2–3
+  // passadas complementares, e em ~3% das sementes nem 3 bastam (medido: 4 passadas cobrem 58 de 60
+  // sementes). Por projeto, a fase A então conclui com o alerta carga_incompleta e a RECONCILIAÇÃO
+  // completa a base. Por isso o cenário roda com ela ligada (varreduras a cada 3 s): o critério é que o
+  // sistema converge, não que a fase A sozinha sempre baste.
   for (const semente of [3, 5, 7]) {
-    it(`empates instáveis de criado_em/atualizado_em (EMPATES=instavel, semente ${semente}): passadas complementares`, async () => {
-      await cenario({ empates: "instavel", semente }, async () => {});
+    it(`empates instáveis de criado_em/atualizado_em (EMPATES=instavel, semente ${semente}): passadas complementares; a reconciliação completa o que faltar`, async () => {
+      const amb = await cenario({ empates: "instavel", semente }, async () => {}, {
+        coletor: comReconciliacao(DURANTE_A_CARGA, { reconciliacaoMs: 3_000 }),
+      });
+      assert.ok(amb.log.linhas.some((l) => /\[carga\] autoverificação: .* passada complementar/.test(l)), "os empates causaram saltos de fato");
+      const incompleta = amb.log.linhas.some((l) => /\[carga\] autoverificação: ainda faltam/.test(l));
+      if (incompleta) assert.ok(amb.log.linhas.some((l) => /\[reconciliacao\] .* encontrada pela varredura/.test(l)), "a varredura achou o que a fase A perdeu");
     });
   }
+
+  it("fase A que desiste (sem passadas complementares, com empates): alerta carga_incompleta e as varreduras completam a base", async () => {
+    const amb = await cenario({ empates: "instavel", semente: 3 }, async () => {}, {
+      coletor: comReconciliacao(DURANTE_A_CARGA, { reconciliacaoMs: 3_000, maxComplementares: 0 }),
+    });
+    assert.ok(amb.log.linhas.some((l) => /\[carga\] autoverificação: ainda faltam \d+ depois de 0 passada/.test(l)), "a fase A desistiu");
+    assert.ok(amb.log.linhas.some((l) => /\[reconciliacao\] .* encontrada pela varredura/.test(l)), "a varredura achou o que a fase A perdeu");
+  });
 
   it("ocorrência retroativa dentro da margem: regressão de atualizado_em confirmada pelo detalhe; o portal vence", async () => {
     await cenario({}, async (amb) => {
