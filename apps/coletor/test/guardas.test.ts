@@ -221,9 +221,11 @@ describe("guardas de partida", { skip: PULAR }, () => {
       await sql.unsafe(`
         create function falha_sessao() returns trigger language plpgsql as $$ begin raise exception 'falha simulada'; end $$;
         create trigger falha_sessao before update on sessao_portal for each row execute function falha_sessao();`);
-      const renovacoes = amb.requisicoes("renovar");
       await esperarAte(() => amb.log.linhas.some((l) => /não consegui gravar o cookie novo/.test(l)), 10_000, "gravação falhou");
-      assert.ok(amb.requisicoes("renovar") > renovacoes);
+      // O log acima já prova a renovação com a gravação recusada. Comparar com uma contagem tirada
+      // depois do gatilho era corrida: a renovação podia ter chegado ao portal antes e falhado ao
+      // gravar depois (intermitente sob carga).
+      assert.ok(amb.requisicoes("renovar") >= 1);
       // A conexão do lock cai (como numa queda do banco) e o banco volta a aceitar gravações.
       await sql.unsafe(`drop trigger falha_sessao on sessao_portal`);
       // pg_locks é do cluster inteiro: filtra o banco deste teste (outros arquivos rodam em paralelo).
