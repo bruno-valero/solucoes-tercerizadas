@@ -2,7 +2,7 @@
 
 Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de tempo: a etapa 13 precisa acontecer **com folga antes do fim do acesso** (terça 08/12 07:00).
 
-**Estado atual.** Etapas 1 a 11 concluídas; a etapa 9 foi validada contra o portal real em 06/12 ([diário, entrada 31](../jornada.md#31-etapa-9-no-portal-real-e-fechamento-da-etapa-8)). Próximas: 12 (README final) e 13 (ensaio). A 14 (envio) fica para depois, por decisão do candidato.
+**Estado atual.** Etapas 1 a 13 concluídas; a etapa 9 foi validada contra o portal real em 06/12 ([diário, entrada 31](../jornada.md#31-etapa-9-no-portal-real-e-fechamento-da-etapa-8)) e o ensaio (13) rodou do zero na mesma madrugada. A 14 (envio) fica para depois, por decisão do candidato.
 
 ## Antes do plano
 
@@ -27,8 +27,8 @@ Leitura do manual e transcrição para `desafio.md`; login e exploração mínim
 | 10 | API e interface ([`interface.md`](interface.md)), Sonnet com esforço alto | 3 (paralelo a 6–9, com dados de desenvolvimento) | ✅ revisada (uma rodada) |
 | 10a | **Complemento da etapa 10, por solicitação do candidato:** consulta da sincronização por entrega e painel próprio ([`interface.md`](interface.md#complemento-da-etapa-10)) | 10 | ✅ Implementada e validada. Revisão Sol e Terra |
 | 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | ✅ Revisado com a skill de bounded contexts; C1 resolvida ([jornada 28](../jornada.md#28-trabalho-da-ia-em-paralelo-ao-codex-portal-falso-docker-isolado-ddd-modelo-com-dados-reais-roteiro-da-demo-e-plano-da-etapa-9)) |
-| 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | |
-| 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | |
+| 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | ✅ Revisado (Haiku × Sonnet × Opus; segunda rodada do Opus por 3 achados importantes) |
+| 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | ✅ 06/12: subida em 21 s (build sem cache 13 s, imagens base já baixadas); 1 login; lista de 2.201 em 1 min; 2.280 históricos em 83 min (~0,5/s); primeira varredura em 2 min 7 s, painel confere; nenhum alerta |
 | 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 | |
 
 ## Revisão independente a cada entrega

@@ -6,7 +6,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 
 ## Antes da chamada
 
-- **Ensaio** (etapa 13) **cedo**, longe da hora da demo: clone limpo, `.env` preenchido, `make do-zero` cronometrado contra o portal real. Anotar o tempo da lista e dos históricos (o log `[detalhes]` mostra a estimativa).
+- **Ensaio** (etapa 13) feito em 06/12: clone limpo, base vazia, build sem cache, contra o portal real (tempos na [tabela de etapas](plano/etapas.md)). Repetir só se o código mudar, longe da hora da demo.
 - **Logins:** cada `make zerar` apaga a sessão e gasta um login; o coletor se limita a 5 por hora e o limite real do portal é desconhecido. No máximo um `zerar` por hora, contando os do ensaio.
 - **Sequência de comandos:** a do [README](../README.md#subir-do-zero) (`make env`, preencher o `.env`, `make zerar`, `make local`).
 - **Tela:** o terminal do `make local` já mostra os logs do coletor (`make logs` reabre se fechar). No navegador: a nossa interface (`http://localhost:3000`, ou a `PORTA_API` do `.env`), a página **Sincronização** dela e o portal real, para comparar lado a lado.
@@ -19,7 +19,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | Subir do zero | `make zerar` e `make local` (~30 s com a imagem em cache; medir o build no ensaio) | "Uma imagem, quatro serviços: banco, migração, API com a interface, e o coletor, o único que fala com o portal" |
 | Login | `[sessao] login nº 1` | "A sessão fica no banco: um reinício não gasta login; o cookie troca a cada renovação e é regravado na hora" |
 | Lista completa | `[carga] página x/y…` e `[carga] autoverificação ok: N entregas distintas vistas ≥ total N` | "Paginação por offset em ordem **decrescente** de `criado_em`: uma entrega nova vai para o topo já lido e faz no máximo uma releitura (o upsert absorve), nunca um salto. A autoverificação confere o total" |
-| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, a **50% do limite** que o portal anuncia. Leva de minutos a horas, conforme a janela do limite (o ensaio mede); enquanto isso a interface já mostra todas as entregas" |
+| Históricos | `[detalhes] N históricos buscados (x/s); na fila: N; ~T restantes` | "O histórico só vem no detalhe: uma requisição por entrega, a **50% do limite** que o portal anuncia. No ensaio levou 83 min para 2.280 históricos (~0,5/s); enquanto isso a interface já mostra todas as entregas" |
 | Abrir uma entrega durante a carga | "Buscando histórico…" e o histórico aparece em segundos | "Ao abrir, o histórico dela fura a fila" |
 | Em dia | `[incremental] N mudança(s): CÓDIGO status → status` e o destaque da linha | "A cada ~10 s com a tela aberta (~30 s em repouso) pergunto ao portal só o que mudou, com `atualizado_desde`: normalmente uma página. Nesse regime, nunca mais que ~3 abas do próprio portal, que recarrega a lista a cada 30 s" |
 

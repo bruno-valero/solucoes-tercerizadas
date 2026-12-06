@@ -17,7 +17,7 @@ make zerar        # base vazia (apaga também a sessão salva: o próximo iníci
 make local        # build, banco, migrações, API + interface e coletor; segue os logs do coletor
 ```
 
-A interface abre em **http://localhost:3000** (`PORTA_API`) assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados. `make do-zero` faz `zerar` + build sem cache + `local` (ensaio cronometrado).
+No ensaio (clone limpo, base vazia), a subida levou 21 s, com as imagens base do Docker já baixadas. A interface abre em **http://localhost:3000** (`PORTA_API`) assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados. `make do-zero` faz `zerar` + build sem cache + `local` (ensaio cronometrado).
 
 Sem `make` (por exemplo no Windows): copiar `.env.example` para `.env` e preenchê-lo, depois `docker compose down -v`, `docker compose up -d --build --wait` e `docker compose logs -f coletor`. Esse caminho não confere as credenciais antes de subir; com elas vazias, o coletor entra em modo parado sem tentar login.
 
@@ -75,7 +75,7 @@ O que sabemos do portal, com a origem de cada fato, está em [`docs/plano/portal
 **Deduplicação e fidelidade.** O código de rastreio é a chave primária: toda gravação é upsert. Um `atualizado_em` mais antigo que o guardado não sobrescreve, a menos que o detalhe confirme a regressão. O histórico de uma entrega é substituído por inteiro numa transação, sempre **em ordem cronológica** (o coletor ordena; a ordem recebida não é confiável), sem lacunas nem duplicatas. Status e tipos são gravados literalmente; campos desconhecidos não quebram nada (ficam no JSON bruto). A sincronização verifica só invariantes de fidelidade ([`docs/modelo/invariantes.md`](docs/modelo/invariantes.md), grupo S); julgar se um dado faz sentido é de uma camada de domínio.
 
 **Atualização** ([`apps/coletor/README.md`](apps/coletor/README.md)):
-- **Carga inicial:** a lista inteira paginada por `criado_em` **decrescente**. Uma entrega criada durante a carga entra no topo já lido e, no pior caso, faz um item ser lido duas vezes (o upsert absorve), nunca pular um. Uma autoverificação compara os códigos vistos com o `total`. Os históricos vêm numa fila com prioridades: abrir uma entrega na interface fura a fila. Com a janela de limite longa, os ~2.200 históricos levam bastante tempo (de minutos a horas, conforme a janela; o ensaio mede); a interface já mostra todas as entregas enquanto isso.
+- **Carga inicial:** a lista inteira paginada por `criado_em` **decrescente**. Uma entrega criada durante a carga entra no topo já lido e, no pior caso, faz um item ser lido duas vezes (o upsert absorve), nunca pular um. Uma autoverificação compara os códigos vistos com o `total`. Os históricos vêm numa fila com prioridades: abrir uma entrega na interface fura a fila. No ensaio do zero (06/12), a lista de 2.201 entregas levou 1 min e os 2.280 históricos, 83 min (~0,5 por segundo, com 15% de 500/503 no caminho); a interface já mostra todas as entregas depois do primeiro minuto.
 - **Incremental:** `atualizado_desde` = marca − 5 min de margem (o atraso medido entre a mudança e a gravação foi de ~41 s na mediana), ordenado por `atualizado_em` decrescente; normalmente uma página. Roda a cada ~10 s com a interface aberta e ~30 s sem ela. A marca nunca passa do relógio do portal (cabeçalho `Date`).
 - **Reconciliação** (a cada 15 min depois que a fila de históricos da carga esvazia, ou pelo botão "Reconciliar agora" da página Sincronização): relê a lista inteira e compara o **hash dos campos do contrato**, relê o histórico das entregas não finais, marca como **ausente** a entrega que sumiu do portal (só depois de uma leitura completa e de um 404 do detalhe, com trava contra ausência em massa) e confere a contagem por status com o painel do portal. Pega o que o incremental não vê: correção sem ocorrência nova, ocorrência retroativa e remoção. Validada no real (06/12): 2.198 entregas, nenhuma divergência, painel confere.
 - **Abrir uma entrega** pede uma releitura do histórico dela (uma por abertura, agrupada pela API): é o que pega uma ocorrência inserida no meio do histórico de uma entrega já finalizada, que a reconciliação não relê.
@@ -99,7 +99,7 @@ Só confirmáveis provocando o portal, o que não fizemos ([regra 4](docs/modelo
 - **o formato do 429** e a presença de `Retry-After`: o bundle só trata o status 429 na tela, e nunca recebemos um (andamos a 50% do limite). A política de espera é a nossa defesa para os dois casos;
 - **o tamanho e a janela do limite de login** (`limite_excedido`): por isso a sessão é persistida e os logins têm orçamento e espaçamento.
 
-Também não observados: o status que o portal dá às entregas paradas em `destinatario_ausente` ou `endereco_nao_localizado` (gravado literalmente quando aparecer), e a duração da carga do zero contra o real com a base atual (medida no ensaio).
+Também não observados: o status que o portal dá às entregas paradas em `destinatario_ausente` ou `endereco_nao_localizado` (gravado literalmente quando aparecer).
 
 ## Uso da IA
 
