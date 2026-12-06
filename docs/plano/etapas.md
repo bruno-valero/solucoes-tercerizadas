@@ -2,7 +2,7 @@
 
 Cada etapa começa quando a anterior termina; não há agenda por dia. Regra de tempo: a etapa 13 precisa acontecer **com folga antes do fim do acesso** (terça 08/12 07:00).
 
-**Estado atual.** Etapa 10 concluída e revisada. O complemento solicitado pelo candidato está na etapa 10a. Entregas 6a e 6b integradas e etapa 7 validada após as correções da revisão. Veja o [resultado no diário](../jornada.md#25-revisão-da-6b-e-decisões-do-candidato).
+**Estado atual.** Etapas 1 a 11 concluídas; a etapa 9 foi validada contra o portal real em 06/12 ([diário, entrada 31](../jornada.md#31-etapa-9-no-portal-real-e-fechamento-da-etapa-8)). Próximas: 12 (README final) e 13 (ensaio). A 14 (envio) fica para depois, por decisão do candidato.
 
 ## Antes do plano
 
@@ -22,11 +22,11 @@ Leitura do manual e transcrição para `desafio.md`; login e exploração mínim
 | 5b | Correções do ponto de controle 1, nova revisão dos três modelos e ajustes finais | 3, 4b, 5 | ✅ |
 | 6 | **Núcleo do coletor**, em duas entregas (Opus, esforço alto). **6a:** teste de integração do `packages/banco`, **guardas de partida** ([`sincronizacao.md`](sincronizacao.md)), cliente HTTP com limitador, timeout e 429/5xx/503, sessão persistida e modo de espera. **6b:** fase A, fila de detalhes, incremental e gravação, junto com a etapa 7. Verifica só as invariantes de **sincronização**. Para cada item do [registro de incertezas](../modelo/incertezas.md) com regra 2, implementar a defesa | 5b | 6a e 6b integradas e revisadas |
 | 7 | **Testes de cenário** no portal falso, na entrega 6b: com mutações concorrentes durante a carga (atualização, remoção, empate, data retroativa, data futura, mudança sem ocorrência, 429, 503, sessão derrubada, conta em espera), conferir a fidelidade da base (I11). O aceite das correções exige três baterias completas consecutivas sem falhas | 6a | ✅ Validada |
-| 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir o que o [registro de incertezas](../modelo/incertezas.md) marca com a regra 3 (duração da carga, latência, atraso de visibilidade, janela do limite); reconciliação em **modo observação**; reler ~10 entregas após ~30 min. Atualizar o registro | 7 | |
-| 9 | Reconciliação completa; ajustes a partir das medições | 8 | |
+| 8 | **Primeira corrida completa contra o portal real**, em modo repouso: medir o que o [registro de incertezas](../modelo/incertezas.md) marca com a regra 3 (duração da carga, latência, atraso de visibilidade, janela do limite); reconciliação em **modo observação**; reler ~10 entregas após ~30 min. Atualizar o registro | 7 | ✅ Feita na prática pelo candidato com `make local` ([jornada 28](../jornada.md#28-trabalho-da-ia-em-paralelo-ao-codex-portal-falso-docker-isolado-ddd-modelo-com-dados-reais-roteiro-da-demo-e-plano-da-etapa-9)): janela do limite, atraso e falhas reais medidos. A observação e a releitura foram absorvidas pela etapa 9, que relê e compara o hash de todas as entregas. A duração da carga do zero fica para o ensaio (13) |
+| 9 | Reconciliação completa; ajustes a partir das medições ([plano](../plans/09-reconciliacao.md)) | 8 | ✅ Implementada, revisada (Haiku × Sonnet × Opus, uma rodada) e validada no real: 2.198 entregas, 0 divergências, painel confere ([jornada 30](../jornada.md#30-etapa-9-implementada-decisões-fora-do-plano-revisão-e-correções) e [31](../jornada.md#31-etapa-9-no-portal-real-e-fechamento-da-etapa-8)) |
 | 10 | API e interface ([`interface.md`](interface.md)), Sonnet com esforço alto | 3 (paralelo a 6–9, com dados de desenvolvimento) | ✅ revisada (uma rodada) |
 | 10a | **Complemento da etapa 10, por solicitação do candidato:** consulta da sincronização por entrega e painel próprio ([`interface.md`](interface.md#complemento-da-etapa-10)) | 10 | ✅ Implementada e validada. Revisão Sol e Terra |
-| 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | |
+| 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | ✅ Revisado com a skill de bounded contexts; C1 resolvida ([jornada 28](../jornada.md#28-trabalho-da-ia-em-paralelo-ao-codex-portal-falso-docker-isolado-ddd-modelo-com-dados-reais-roteiro-da-demo-e-plano-da-etapa-9)) |
 | 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | |
 | 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | |
 | 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 | |

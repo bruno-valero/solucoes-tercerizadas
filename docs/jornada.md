@@ -580,3 +580,26 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
 - **Depois das correções:** a suíte completa teve 3 falhas por tempo esgotado.
   - Duas passam sozinhas: os prazos dos testes eram curtos para a máquina carregada.
   - Uma (empates instáveis de `criado_em`) se repetiu com outra semente e a máquina ociosa. Está em investigação pelo agente.
+
+## 31. Etapa 9 no portal real e fechamento da etapa 8
+
+- **Fim da investigação das falhas intermitentes** (agente Opus):
+  - **Empates instáveis:** a expectativa do teste estava errada. A fase A desiste depois de 3 passadas complementares (medição: cerca de 3% das sementes com os grupos de empate do falso, muito maiores que os 2 pares do real), e quem completa é a reconciliação, que o teste deixava desligada. O cenário agora roda com ela ligada e exige que a entrega seja achada.
+  - **Candidatas a ausente** esperavam atrás de ~40 releituras das não finais na mesma prioridade. Agora entram na frente.
+  - **Corrida antiga** num teste do lock perdido, corrigida.
+  - Duas rodadas seguidas da suíte completa: 467 de 467.
+- **Pergunta do candidato:** "estamos na etapa 8 ou na 9? A 8 não está marcada."
+  - **Resposta da IA:** na 9. A 8 aconteceu na prática quando o candidato rodou `make local` (entrada 28), mas a tabela não foi atualizada, falha da IA.
+  - **O que faltava dela:** a observação e a releitura de ~10 entregas, que a etapa 9 faz de forma mais completa; e a duração da carga do zero, que fica para o ensaio.
+- **Decisões do candidato:**
+  - subir a etapa 9 no real para validar e **parar de novo depois** (ele não vai usar agora);
+  - atualizar a tabela de etapas (8, 9 e 11);
+  - seguir **até a etapa 13** e deixar a 14 (envio) para depois;
+  - criar um lembrete periódico (a cada 20 min) para a IA retomar o trabalho pendente quando o limite de uso de 5 h renovar.
+- **Validação no real** (06/12, 02:33 UTC):
+  - `docker compose up --build` aplicou a migração 0004 (a 0003 já estava aplicada); a sessão salva foi reaproveitada, sem login;
+  - os 33 alertas `historico_reescrito` da regra antiga foram resolvidos na partida, e os `historico_ordem` e `historico_inicio` da mesma origem também estão resolvidos;
+  - **primeira varredura:** 1 min 5 s, 2.198 entregas, 0 divergências, 0 candidatas a ausente, 33 não finais relidas e **painel confere**. A I10 foi medida pela primeira vez;
+  - **botão "reconciliar agora"** testado pela API (`POST /api/reconciliar`): a varredura 3 começou "pedida pela interface" e conferiu de novo (2 min 15 s, com 500 e 503 intermitentes no meio);
+  - no fim: nenhum alerta aberto, nenhuma entrega ausente ou pendente, fila vazia. O projeto foi parado com `make parar`, que mantém a base e a sessão.
+- **Documentação:** tabela de etapas (8, 9 e 11 concluídas); registro de incertezas com a janela do limite, o atraso de visibilidade, a mudança silenciosa, a retroativa e a latência medidos; I10 nos fatos verificados.

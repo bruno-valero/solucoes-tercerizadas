@@ -33,7 +33,7 @@ Valor estranho num formato válido (ex.: frete negativo) também é assunto de d
 - empates entre entregas: 2 pares com o mesmo `atualizado_em` e 2 pares com o mesmo `criado_em` (os empates existem, raros; ver [`paginacao.md`](paginacao.md));
 - nenhuma data no futuro;
 - campo novo `canal_venda` em todas as entregas (ausente das listas salvas em 04/12, com dezenas de entregas cada): o portal evoluiu e a réplica o guardou só no bruto, sem mudar o hash; nenhuma chave nova dentro de `destinatario`, `origem`, `ultima_ocorrencia` ou das ocorrências;
-- I10 ainda não medido: a conferência com o painel do portal é da etapa 9.
+- I10 medida em 06/12 (etapa 9): a contagem por status das 2.198 entregas conferiu com o painel do portal em 2 varreduras seguidas.
 
 **Nas amostras de 04/12** (62 entregas distintas, 8 status): I4, I5 e I6 em 62/62; `nova_tentativa` → `em_rota_entrega`; 78 × 77 canceladas entre a lista e o painel por capturas com 15 min de intervalo. A primeira versão do plano dizia "20/20" contando repetições (eram 16 entregas, 5 dos 8 status); o erro foi achado na revisão Rev. 3 (ver `docs/jornada.md`).
 
