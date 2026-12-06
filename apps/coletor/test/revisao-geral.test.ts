@@ -13,6 +13,7 @@ import { describe, it } from "node:test";
 import { enfileirar } from "../src/fila.ts";
 import {
   alertaAberto,
+  ausentes,
   comReconciliacao,
   criarAmbiente,
   esperarAte,
@@ -67,12 +68,15 @@ describe("revisão geral: dado recusado pelo banco", { skip: PULAR }, () => {
     try {
       await esperarConvergencia(amb, 60_000);
       const [a, b] = naoFinais(amb);
-      amb.portal.controle.dados.statusNovo({ codigo: a!, descricao: `linha${NULO}quebrada` });
+      const nulo = amb.portal.controle.dados.statusNovo({ codigo: a!, descricao: `linha${NULO}quebrada` });
       await esperarAte(() => alertaAberto(amb, `gravacao_lista:${a}`), 15_000, "alerta da lista");
       const m = amb.portal.controle.dados.statusNovo({ codigo: b! });
       await esperarAte(async () => (await statusGravado(amb, b!)) === amb.portal.controle.entrega(b!)!.status, 15_000, "outra entrega sincronizada");
       assert.ok(m, "mudança aplicada");
       assert.ok(amb.log.linhas.some((l) => l.includes(`${a}: ignorado, o banco recusou o dado`)), "log da recusa");
+      // O portal corrige o dado: a gravação seguinte resolve o alerta.
+      amb.portal.controle.dados.desfazer(nulo.id);
+      await esperarAte(async () => !(await alertaAberto(amb, `gravacao_lista:${a}`)), 15_000, "alerta resolvido");
     } finally {
       try { await c.parar(); } finally { await amb.fechar(); }
     }
@@ -149,16 +153,46 @@ describe("revisão geral: esgotados voltam na varredura", { skip: PULAR }, () =>
     const c = rodarColetor(amb, comReconciliacao(RAPIDO, { reconciliacaoMs: 2_000 }));
     try {
       await esperarConvergencia(amb, 60_000);
-      const primeira = await esperarVarredura(amb, 0);
-      const [alvo] = naoFinais(amb);
-      await amb.banco.sql`
+      await esperarVarredura(amb, 0);
+      const [alvo, recente] = naoFinais(amb);
+      const esgotar = (codigo: string, ha: string) => amb.banco.sql`
         insert into fila_detalhes (codigo_rastreio, prioridade, motivo, estado, tentativas, proxima_tentativa_em, ultimo_erro)
-        values (${alvo!}, 2, 'carga', 'esgotada', 6, now() - interval '20 minutes', 'teste')
+        values (${codigo}, 2, 'carga', 'esgotada', 6, now() - ${ha}::interval, 'teste')
         on conflict (codigo_rastreio) do update set estado = 'esgotada', tentativas = 6,
-          proxima_tentativa_em = now() - interval '20 minutes', ultimo_erro = 'teste'`;
-      await esperarVarredura(amb, primeira.varredura);
+          proxima_tentativa_em = now() - ${ha}::interval, ultimo_erro = 'teste'`;
+      await esgotar(recente!, "1 minute");
+      await esgotar(alvo!, "20 minutes");
+      // A próxima varredura que começar depois do insert devolve o antigo (sem depender de qual).
+      await esperarAte(() => amb.log.linhas.some((l) => l.includes("de volta à fila") && l.includes(alvo!)), 30_000, "log da reabertura");
       await esperarAte(async () => (await itemFila(amb, alvo!)) === undefined, 15_000, "item lido e concluído");
-      assert.ok(amb.log.linhas.some((l) => /histórico\(s\) esgotado\(s\) há mais de 15 min de volta à fila/.test(l)), "log da reabertura");
+      assert.equal((await itemFila(amb, recente!))?.estado, "esgotada", "esgotado há 1 min não volta");
+    } finally {
+      try { await c.parar(); } finally { await amb.fechar(); }
+    }
+  });
+});
+
+describe("revisão geral: 404 fora de uma varredura", { skip: PULAR }, () => {
+  it("antecipa a próxima varredura, que confirma a ausência; o mesmo código não antecipa de novo", async () => {
+    const amb = await criarAmbiente({ totalGeradas: 40 });
+    const c = rodarColetor(amb, comReconciliacao(RAPIDO));
+    try {
+      await esperarConvergencia(amb, 60_000);
+      const primeira = await esperarVarredura(amb, 0);
+      // A última varredura "terminou há 10 min" (o intervalo normal, 10 min no teste, não venceu).
+      await amb.banco.sql`update estado_coletor set ultima_reconciliacao_em = now() - interval '10 minutes', varredura_descartada_em = null where id = 1`;
+      const [alvo] = naoFinais(amb);
+      amb.portal.controle.dados.removerEntrega({ codigo: alvo! });
+      await enfileirar(amb.banco.sql, [{ codigo: alvo!, prioridade: 0, motivo: "interface" }]);
+      await esperarAte(() => amb.log.linhas.some((l) => l.includes(`${alvo}: 404`) && l.includes("antecipada")), 15_000, "varredura antecipada");
+      await esperarVarredura(amb, primeira.varredura, 60_000);
+      await esperarAte(async () => (await ausentes(amb)).includes(alvo!), 30_000, "ausência confirmada pela varredura");
+      // Outro 404 do mesmo código logo depois: não antecipa de novo.
+      await amb.banco.sql`update estado_coletor set ultima_reconciliacao_em = now() - interval '10 minutes' where id = 1`;
+      const antes = amb.log.linhas.filter((l) => l.includes("antecipada")).length;
+      await enfileirar(amb.banco.sql, [{ codigo: alvo!, prioridade: 0, motivo: "interface" }]);
+      await esperarAte(async () => (await itemFila(amb, alvo!)) === undefined, 15_000, "segundo pedido concluído");
+      assert.equal(amb.log.linhas.filter((l) => l.includes("antecipada")).length, antes, "o mesmo código não antecipa duas vezes na hora");
     } finally {
       try { await c.parar(); } finally { await amb.fechar(); }
     }
@@ -177,9 +211,12 @@ describe("revisão geral: Retry-After num 503", { skip: PULAR }, () => {
     });
     try {
       const p = amb.montar({ baseUrl: stub.url });
-      await p.cliente.requisitar({ rota: "lista", metodo: "GET", caminho: "/v2/entregas" });
-      assert.equal(chegadas.length, 2);
-      assert.ok(chegadas[1]! - chegadas[0]! >= 1_950, `esperou o Retry-After (${chegadas[1]! - chegadas[0]!} ms)`);
+      const pedir = () => p.cliente.requisitar({ rota: "lista", metodo: "GET", caminho: "/v2/entregas" });
+      // Duas ao mesmo tempo: a segunda também espera (a pausa é global, não só da que levou o 503).
+      await Promise.all([pedir(), pedir()]);
+      assert.equal(chegadas.length, 3);
+      assert.ok(chegadas[1]! - chegadas[0]! >= 1_950, `a outra requisição esperou a pausa (${chegadas[1]! - chegadas[0]!} ms)`);
+      assert.ok(chegadas[2]! - chegadas[0]! >= 1_950, `a retentativa esperou o Retry-After (${chegadas[2]! - chegadas[0]!} ms)`);
       assert.ok(amb.log.linhas.some((l) => l.includes("(Retry-After)")), "log diz de onde veio a espera");
     } finally {
       await stub.fechar();

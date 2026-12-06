@@ -31,7 +31,9 @@ export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoD
   // Pede o detalhe com prioridade máxima ao abrir uma entrega com histórico pendente: um pedido
   // por abertura. Se falhar, repete no próximo ciclo do polling, no máximo MAX_PEDIDOS vezes.
   // O estado vive num ref do componente (que é recriado a cada abertura, pois tem `key={codigo}`).
-  const pedido = useMutation({ mutationFn: () => pedirAtualizacao(codigo) });
+  // Aviso de que a releitura automática ao abrir falhou (abaixo); some quando um pedido dá certo.
+  const [releituraFalhou, setReleituraFalhou] = useState<string | null>(null);
+  const pedido = useMutation({ mutationFn: () => pedirAtualizacao(codigo), onSuccess: () => setReleituraFalhou(null) });
   const estadoPedido = useRef<EstadoPedido>({ feitos: 0, ultimoFalhou: false, emAndamento: false });
   const desde = useRef<number | null>(null);
   const pendente = entrega?.historico_pendente === true && !entrega.ausente_no_portal;
@@ -62,7 +64,6 @@ export function Detalhe({ codigo, caminho }: { codigo: string; caminho: CaminhoD
   // lista nem o hash, e a reconciliação só relê as não finais. Com pendência, o efeito acima já pede.
   // Se o pedido falhar, a tela diz isso (discreto): o histórico mostrado é o guardado, sem conferência.
   const releuAoAbrir = useRef(false);
-  const [releituraFalhou, setReleituraFalhou] = useState<string | null>(null);
   useEffect(() => {
     if (releuAoAbrir.current || !entrega || entrega.ausente_no_portal || pendente) return;
     releuAoAbrir.current = true;

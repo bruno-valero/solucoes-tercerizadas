@@ -119,11 +119,13 @@ const TRAVA_AUSENCIA = 0.05;
 const FALHAS_DO_PORTAL = new Set(["manutencao", "rede", "timeout", "limite", "sessao", "mudanca", "http_5xx"]);
 
 /**
- * Falhas do portal que podem ser do ITEM e não do portal inteiro (um detalhe que sempre dá 500).
- * Só contam quando o portal respondeu a outras requisições entre uma falha e a seguinte.
+ * Falha do portal que pode ser do ITEM e não do portal inteiro: só o 5xx, a aplicação respondendo
+ * erro para aquele código. Timeout e rede ficam de fora de propósito: lentidão do portal pode pegar
+ * só os históricos grandes, e isso é culpa do portal, não da entrega (segunda rodada de 06/12).
+ * Só conta quando OUTROS detalhes responderam entre uma falha e a seguinte.
  */
-const FALHAS_QUE_PODEM_SER_DO_ITEM = new Set(["http_5xx", "timeout", "rede"]);
-/** Falhas seguidas de um item, com o portal respondendo às outras, até virar falha do item. */
+const FALHAS_QUE_PODEM_SER_DO_ITEM = new Set(["http_5xx"]);
+/** Falhas seguidas de um item, com outros detalhes respondendo, até virar falha do item. */
 const FALHAS_ISOLADAS_DO_ITEM = 3;
 
 /**
@@ -183,6 +185,8 @@ export class Sincronizador {
   readonly #falhasDoItem = new Map<string, { n: number; respostas: number }>();
   /** Respostas da aplicação na rota de detalhe (200 ou 404): prova de que a ROTA DE DETALHE está de pé. */
   #detalhesRespondidos = 0;
+  /** Só em memória: quando cada código antecipou uma varredura pela última vez (404 fora de varredura). */
+  readonly #antecipadas = new Map<string, number>();
   #ultimoProgressoMs = 0;
   #filaTinhaItens = false;
   #avisouFuturo = false;
@@ -556,7 +560,7 @@ export class Sincronizador {
           // Só uma varredura completa marca a ausência (trava contra ausência em massa). Antecipa a
           // próxima, em vez de deixar a entrega como pendente por até 15 min. Só banco: a varredura
           // em si segue as regras de sempre (falha → backoff, retomada no mesmo offset).
-          const antecipou = await this.#anteciparVarredura();
+          const antecipou = await this.#anteciparVarredura(codigo);
           this.#log("detalhes", `${codigo}: 404 (entrega não encontrada) no detalhe, fora de uma varredura completa${antecipou ? "; a próxima varredura foi antecipada para confirmar a ausência" : "; a próxima varredura confirma"}`);
         }
         await this.#fila.concluir(item);
@@ -674,24 +678,30 @@ export class Sincronizador {
   }
 
   /**
-   * Começa uma varredura se venceu o intervalo (desde o fim da anterior; a primeira, logo depois da
-   * carga inicial) ou se a interface pediu (`reconciliar_pedido_em` mais novo que o início da última).
-   * Nunca enquanto a carga de históricos (fila 2–3) não terminou. Tudo no relógio do banco.
-   */
-  /**
    * Pede uma varredura (como o botão da interface) se não há uma em curso nem um pedido pendente e a
-   * última terminou há mais de 5 min: vários 404 seguidos geram no máximo uma varredura extra.
+   * última terminou há mais de 5 min: vários 404 seguidos geram no máximo uma varredura extra. Cada
+   * código antecipa no máximo uma vez por hora (só em memória): uma entrega que a lista mostra mas
+   * cujo detalhe dá sempre 404 não faz as varreduras correrem a cada 5 min.
    */
-  async #anteciparVarredura(): Promise<boolean> {
+  async #anteciparVarredura(codigo: string): Promise<boolean> {
+    const ultima = this.#antecipadas.get(codigo);
+    if (ultima !== undefined && Date.now() - ultima < 3_600_000) return false;
     const r = await this.#sql`
       update atividade_interface a set reconciliar_pedido_em = now()
       from estado_coletor e
       where a.id = 1 and e.id = 1 and e.varredura_etapa is null
         and coalesce(a.reconciliar_pedido_em <= coalesce(e.varredura_iniciada_em, '-infinity'), true)
         and coalesce(greatest(e.ultima_reconciliacao_em, e.varredura_descartada_em) < now() - interval '5 minutes', true)`;
-    return r.count > 0;
+    if (r.count === 0) return false;
+    this.#antecipadas.set(codigo, Date.now());
+    return true;
   }
 
+  /**
+   * Começa uma varredura se venceu o intervalo (desde o fim da anterior; a primeira, logo depois da
+   * carga inicial) ou se a interface pediu (`reconciliar_pedido_em` mais novo que o início da última).
+   * Nunca enquanto a carga de históricos (fila 2–3) não terminou. Tudo no relógio do banco.
+   */
   async #talvezComecarVarredura(): Promise<boolean> {
     // O intervalo conta do fim da anterior, concluída OU descartada (varredura_descartada_em, 0004):
     // um descarte não faz outra varredura começar logo, nem depois de um reinício.

@@ -38,7 +38,7 @@ Ao fim de cada entrega, o código é revisado por três agentes (Haiku × Sonnet
 2. Coletor, entrega 6a: a fundação (sessão, limitador, guardas). Erros aqui gastam logins ou provocam 429.
 3. Coletor, entrega 6b com os testes de cenário (etapa 7): **a mais importante**; os revisores avaliam o código junto com a evidência.
 4. API e interface (etapa 10).
-5. Revisão geral do projeto (06/12, depois da etapa 13): 1 crítico e 3 importantes corrigidos, com testes; segunda rodada do Opus sobre as correções ([jornada 34](../jornada.md#34-revisão-geral-e-passada-de-documentação)).
+5. Revisão geral do projeto (06/12, depois da etapa 13): 1 crítico e 3 importantes corrigidos, com testes; a segunda rodada do Opus aprovou com ressalvas, que foram tratadas ([jornada 34](../jornada.md#34-revisão-geral-e-passada-de-documentação)).
 
 ## Orçamento de cargas completas no portal real
 

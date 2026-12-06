@@ -130,9 +130,10 @@ export class Fila {
     return esgotou && resultado.count > 0;
   }
 
-  /** Adia sem contar tentativa (falha do portal inteiro, não do item). */
   /**
-   * Reabre até `limite` itens esgotados cuja espera venceu há mais de `aposMs`, com prioridade 4 e
+   * Reabre até `limite` itens esgotados cuja última espera venceu há mais de `aposMs` (a espera de
+   * um esgotado é o backoff da última falha, até 10 min: na prática, 15–25 min depois de esgotar),
+   * com prioridade 4 e
    * UMA tentativa só (`tentativas = máximo − 1`): um item que continua falhando volta a esgotar na
    * primeira falha, então o custo por varredura fica limitado a `limite` leituras. Só banco.
    */
@@ -145,10 +146,12 @@ export class Fila {
         select codigo_rastreio from fila_detalhes
         where estado = 'esgotada' and proxima_tentativa_em < now() - ${aposMs} * interval '1 millisecond'
         order by proxima_tentativa_em limit ${limite})
+        and estado = 'esgotada'
       returning codigo_rastreio`;
     return linhas.map((l) => l.codigo_rastreio);
   }
 
+  /** Adia sem contar tentativa (falha do portal inteiro, não do item). */
   async adiar(item: ItemFila, ms: number): Promise<void> {
     await this.#sql`
       update fila_detalhes set proxima_tentativa_em = now() + ${ms} * interval '1 millisecond'

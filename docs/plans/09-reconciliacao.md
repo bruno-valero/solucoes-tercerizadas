@@ -30,7 +30,7 @@ Plano específico da etapa 9 ([`../plano/etapas.md`](../plano/etapas.md)), revis
    - **404 `{"detail":"Not Found"}`** → mudança técnica (já tratado), nunca ausência; **404 em HTML ou sem corpo** → falha comum;
    - **200** → grava `visto_em` e `visto_varredura`, e limpa a ausência.
 4. **Reaparecer** em qualquer leitura, da lista ou do detalhe, limpa a ausência e resolve o alerta. Hoje o caminho de regressão da lista e `gravarDetalhe` não limpam: corrigir.
-5. Um 404 de pedido da interface ou do incremental, de entrega que não é candidata, só vai para o log.
+5. Um 404 de pedido da interface ou do incremental, de entrega que não é candidata, só vai para o log. *(Revisão de 06/12: passou também a antecipar a próxima varredura, no máximo uma vez por hora por entrega.)*
 
 ## Conferência com o painel (I10)
 

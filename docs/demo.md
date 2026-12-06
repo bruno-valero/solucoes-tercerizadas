@@ -45,7 +45,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 | 500 / `503 servico_indisponivel` intermitentes (vistos no real: 16% num período) | retenta com backoff; o histórico volta para a fila | `[saude] lista: ok → falhando (503 servico_indisponivel)` e depois `falhando → ok` |
 | Lentidão ou timeout (15 s; 30 s no login) | marca a rota lenta; retenta | `[saude] lista: ok → lenta (N ms)`; `[http] sem resposta em 15 s em …` |
 | JSON truncado; 503 em HTML (manutenção) | retenta; se o 5xx trouxer `Retry-After`, pausa tudo pelo tempo pedido (teto 1 h) | `[http] 200 com corpo que não é JSON válido (truncado?)…`; `[http] 503 em HTML (manutenção)…: nova tentativa em N s (Retry-After)` |
-| Uma entrega só com detalhe dando 500, o resto em dia | depois de 3 falhas seguidas com outros detalhes respondendo, conta como falha daquela entrega (com o detalhe inteiro fora, não conta) | `[detalhes] CÓDIGO: o detalhe falhou 3 vezes seguidas enquanto outros detalhes respondiam…` |
+| Uma entrega só com detalhe dando 500, o resto em dia | depois de 3 respostas 5xx seguidas com outros detalhes respondendo, conta como falha daquela entrega (com o detalhe inteiro fora, ou com timeout, não conta) | `[detalhes] CÓDIGO: o detalhe falhou 3 vezes seguidas enquanto outros detalhes respondiam…` |
 | Rota fora por mais de 60 s | segue com o resto. **Lista fora durante a carga:** a carga espera; **detalhe fora:** só os históricos envelhecem; **painel fora:** nada muda | `[saude] … falhando`, e a faixa "Falha ou mudança técnica no portal" na interface, com o que está velho e desde quando |
 | **Sessão e conta** | | |
 | Token vencido | renova | `[sessao] token renovado…` |
