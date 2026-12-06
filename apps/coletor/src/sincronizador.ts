@@ -539,7 +539,9 @@ export class Sincronizador {
       this.#detalhesFeitos++;
       if (g.regressaoConfirmada) this.#log("gravacao", `${codigo}: regressão de atualizado_em confirmada pelo detalhe; o portal vence (alerta aberto)`);
       for (const a of g.alertas.filter((x) => !x.startsWith("regressao:"))) this.#log("gravacao", `alerta de fidelidade: ${a}`);
-      if (item.prioridade === 0) this.#log("detalhes", `${codigo}: histórico pedido pela interface atualizado (${g.ocorrencias} ocorrências)`);
+      if (item.prioridade === 0) {
+        this.#log("detalhes", `${codigo}: histórico pedido pela interface ${g.mudouHistorico ? "atualizado" : "conferido, sem mudança"} (${g.ocorrencias} ocorrências)`);
+      }
       await this.#progressoDetalhes();
       return 0;
     } catch (e) {
