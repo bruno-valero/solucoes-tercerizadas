@@ -626,3 +626,17 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
 - **Decisões pendentes, que o candidato vai resolver depois** (registradas também em `docs/plano/etapas.md`):
   - **Demo e tempo da carga:** os históricos levam ~83 min, e a parte 1 da demo tem ~20 min. Um "subir do zero" ao vivo mostra a lista inteira em 1 min e os históricos ainda chegando; abrir uma entrega busca o histórico dela na hora. Alternativa: subir antes da chamada e mostrar o do-zero só no começo.
   - **Ritmo dos históricos:** a 50% do limite anunciado (40 por ~13 s), o teto seria ~1,5 requisição por segundo; o medido foi ~0,5. Parte da diferença vem das retentativas de 500/503 e das pausas perto do fim da janela, mas a causa não foi investigada. A IA não mexeu no limitador: a meta é ser bom cliente, e a mudança é arriscada perto da demo.
+
+## 33. O ritmo dos históricos é o teto do portal
+
+- **Contexto:** o candidato passou o trabalho do VS Code para uma sessão remota e autorizou investigar o ritmo dos históricos (pendência da entrada 32), corrigir a documentação, registrar o achado e fazer depois uma revisão geral e uma passada na documentação atrás de ambiguidades e contradições.
+- **Como a IA investigou:**
+  - os carimbos da carga de 05/12 no banco mostraram um ritmo estável (~0,45 histórico por segundo, mediana de 1,45 s entre históricos), sem pausas longas;
+  - com o coletor real ligado por ~3 min, o log mostrou o `Reset` **crescendo** com o uso (2 → 30 s em um minuto), e o ritmo caindo junto;
+  - uma sonda somente leitura (~50 detalhes com o token já emitido, sem renovar a sessão e sem login, com o coletor parado) registrou `Limit`/`Remaining`/`Reset` em três ritmos.
+- **Achado:** o `Reset` não é a contagem regressiva de uma janela fixa. Ele vale ~1,5 s por pedido usado e é o tempo até a cota de 40 encher de novo; a cota se recompõe a ~40 por minuto (~0,67/s). O ensaio confere: 3.268 requisições ÷ 0,67/s = 82 min, medidos 83.
+- **Erro da IA:** a leitura "janela de 2 a 13 s", nas entradas 28 e 32, no README e no registro de incertezas, e a conta "a 50% do limite daria ~1,5/s", apresentada ao candidato como possível folga. O `Reset` só parecia uma janela porque o coletor usava pouco da cota. O modelo de carga da etapa 4 estimava a fase B em 6–10 min pela latência; a vazão real é a da cota.
+- **Decisão da IA, aceita pelo candidato: o limitador fica como está.** A fórmula (metade da cota ÷ maior `Reset` recente) se estabiliza sozinha na recomposição da cota, com metade dela guardada, e cede quando outro cliente gasta a mesma cota. Mais rápido, só passando do limite. Mudaram só o comentário e o texto do log (`cota de 40 requisições, ~N s para recompor`; `restam N de 40 na cota`).
+- **Documentação corrigida:** README, `portal.md` (com a sonda), registro de incertezas, modelo de carga, `sincronizacao.md`, roteiro da demo, READMEs do coletor e do falso, nota no plano da etapa 9.
+- **Lacuna registrada, sem correção:** o portal falso imita o limite com uma janela fixa de duração variável e não reproduz a recomposição gradual. Basta para testar `Reset`, `Retry-After` e 429.
+- **Consequência para a demo:** nenhuma carga completa de históricos cabe em menos de ~80 min sem passar do limite, o que reforça subir antes da chamada (decisão ainda do candidato).
