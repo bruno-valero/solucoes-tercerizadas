@@ -23,7 +23,7 @@ make ajuda                  # Docker targets (local, dev, falso, zerar...)
 
 ## Working agreement: decisions, journal and plan
 
-- `docs/jornada.md` is the chronological journal of the work and of the human–AI interaction (what was asked, what the AI did, what it got wrong and how that was noticed). Every relevant decision, by the user or by Claude, and every finding belongs there, so it can be defended in the live demo. See the [collector 6b review and stage 7 validation](docs/jornada.md#25-revisão-da-6b-e-decisões-do-candidato) for the latest results.
+- `docs/jornada.md` is the chronological journal of the work and of the human–AI interaction (what was asked, what the AI did, what it got wrong and how that was noticed). Every relevant decision, by the user or by Claude, and every finding belongs there, so it can be defended in the live demo. [`docs/raciocinio.md`](docs/raciocinio.md) is the one-page synthesis of how the candidate reasoned, learned and steered the AI, linking each point to a journal entry: **read it first** to understand the candidate's decisions; the journal is the full record.
 - **Recording rules.** Keep track of decisions and findings and record them in batches at a natural pause, as one consolidated entry (no scattered or repeated notes):
   - the user's own decisions and proposals go into `docs/jornada.md` **without asking**;
   - Claude's decisions and findings: list them and **ask** before recording them in `docs/jornada.md`;

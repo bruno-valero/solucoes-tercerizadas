@@ -103,6 +103,8 @@ Também não observados: o status que o portal dá às entregas paradas em `dest
 
 ## Uso da IA
 
+**Como o candidato conduziu o problema e a IA, em uma página:** [`docs/raciocinio.md`](docs/raciocinio.md) (padrões de raciocínio, o que aprendeu e onde a IA errou, cada item com link para o [diário](docs/jornada.md)).
+
 O candidato decidiu o desenho e as regras; a IA planejou, implementou e revisou: o Claude no coletor, na API, no portal falso e na documentação, e o Codex na maior parte da interface. O plano e cada entrega passaram por revisões independentes de três modelos (Haiku × Sonnet × Opus), e as partes do Claude foram construídas por agentes em cópias isoladas do repositório. Alguns erros da IA e como foram percebidos:
 
 | O que pedi | O que estava errado | Como percebi |
