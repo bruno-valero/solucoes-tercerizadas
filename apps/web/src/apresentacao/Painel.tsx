@@ -4,6 +4,7 @@ import { usePainel } from "../aplicacao/usePainel.ts";
 import { Aviso, Carregando, LinhaComDetalhe, LinkRastreio, SeloStatus } from "../componentes.tsx";
 import { useAgora, useSincronizacao } from "../consultas.ts";
 import { avisosDaSincronizacao, frescorDaLista } from "../dominio/avisosPortal.ts";
+import { exibicaoTempoMedio } from "../dominio/painel.ts";
 import { formatarData, formatarInteiro, haQuanto } from "../formato.ts";
 import { abrirLista } from "../navegacao.ts";
 import { EtapasDoPainel } from "./EtapasDoPainel.tsx";
@@ -14,7 +15,6 @@ import { Tooltip } from "./Tooltip.tsx";
 import "./painel.css";
 
 const percentual = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
-const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 
 export function Painel() {
   const { data, isError, refetch } = usePainel();
@@ -94,6 +94,7 @@ function Indicador({ nome, valor, resumo, detalhe, unidade, filtros }: {
 
 function Indicadores({ dados }: { dados: PainelApi["indicadores"] }) {
   const { pontualidade, tempo_medio: tempo } = dados;
+  const exibicao = exibicaoTempoMedio(tempo);
   return (
     <dl className="painel-indicadores" aria-label="Indicadores de entrega">
       <Indicador
@@ -120,12 +121,10 @@ function Indicadores({ dados }: { dados: PainelApi["indicadores"] }) {
       />
       <Indicador
         nome="Tempo médio de entrega"
-        valor={tempo.horas === null ? "—" : decimal.format(tempo.horas)}
-        unidade={tempo.horas === null ? undefined : "h"}
+        valor={exibicao.valor}
+        unidade={exibicao.unidade}
         resumo="Da coleta à entrega, últimos 30 dias"
-        detalhe={tempo.avaliadas > 0
-          ? `${formatarInteiro(tempo.avaliadas)} de ${formatarInteiro(tempo.elegiveis)} entregas concluídas tinham histórico em dia e coleta registrada.`
-          : "Nenhum histórico em dia com coleta registrada para calcular a média."}
+        detalhe={exibicao.detalhe}
       />
     </dl>
   );
