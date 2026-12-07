@@ -11,6 +11,7 @@ Parte da etapa 12. A demo tem ~35 min ([`desafio.md`](../desafio.md), seção 6)
 - **Sequência de comandos:** a do [README](../README.md#subir-do-zero) (`make env`, preencher o `.env`, `make zerar`, `make local`).
 - **Tela:** o terminal do `make local` já mostra os logs do coletor (`make logs` reabre se fechar). No navegador: a nossa interface (`http://localhost:3000`, ou a `PORTA_API` do `.env`), a página **Sincronização** dela e o portal real, para comparar lado a lado.
 - **Contingência pronta:** `make falso` ensaiado, com a imagem já construída (sem build na hora).
+- **Vale conferir, se der (opcional, não é pendência):** depois que uma carga do zero terminar os históricos (~110 min contra o real), abrir o nosso painel ao lado do painel do portal e ver se o **tempo médio de entrega** saiu do amarelo e ficou perto do valor do portal (0,9 dia em 06/12). É o único indicador que depende dos históricos e não pôde ser comparado completo ([diário, entrada 40](jornada.md#40-tempo-médio-do-painel-a-mesma-métrica-mostrada-como-o-portal)). Os demais já foram conferidos iguais ao portal em 07/12.
 
 ## Parte 1: subir, carregar e manter em dia
 
