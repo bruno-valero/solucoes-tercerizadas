@@ -720,6 +720,11 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
 
 ## 38. Segurança: injeção pelo portal, senhas e LGPD
 
+- **As preocupações do candidato, que puxaram esta entrada.** Nenhuma delas veio da IA nem de um revisor; todas são perguntas dele:
+  - **o portal como porta de ataque, e não só como fonte de falhas.** Até aqui, "o portal muda" era tratado como instabilidade ou evolução (campo novo, versão nova). O candidato percebeu que, se os avaliadores controlam as respostas do portal, os dados que chegam por ali são entrada não confiável, e perguntou se um texto malicioso poderia virar comando no nosso banco;
+  - **cautela antes de corrigir.** Mesmo com uma correção pequena, ele pediu primeiro a análise de quão delicada ela era e se podia introduzir bugs, e só então autorizou. É a mesma linha da meta-revisão da [entrada 35](#35-conformidade-com-o-enunciado-meta-revisão-e-pelo-em-ovo): a dois dias do fim, uma correção errada custa mais que o problema;
+  - **as credenciais:** se havia alguma senha ou chave colada no código, se o `.env` estava mesmo fora do git e se a senha do portal era criptografada de alguma forma;
+  - **a privacidade dos dados:** se a aplicação respeita a LGPD (e o GDPR), mesmo sem o desafio pedir. É pensar na aplicação como um produto que guarda dados de pessoas, e não só como um exercício.
 - **Pergunta do candidato, depois de enviar o repositório no portal:** os avaliadores podem alterar as respostas do portal. Daria para fazer SQL injection por ali? A aplicação está defendida?
 - **Análise da IA no código:**
   - todo valor vai ao banco como parâmetro (postgres.js com template marcado);

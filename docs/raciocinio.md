@@ -17,6 +17,7 @@ O enunciado avalia "como você investiga, raciocina e encontra soluções" e com
 - "Como distinguir uma mudança técnica de uma rota fora do ar?" e "a equipe pode trocar a versão da API ao vivo?" ([21](jornada.md#21-ritmo-por-demanda-mudança-técnica-no-portal-e-sonda-de-versões)).
 - Decidi não perguntar à equipe como seria o acesso na demo, e preparar o sistema para o pior caso e para o melhor ([11](jornada.md#11-pouco-contexto-faz-parte-do-teste)).
 - Na reta final, a regra para toda correção: **nada pode passar a depender de o portal estar de pé** ([34](jornada.md#34-revisão-geral-e-passada-de-documentação)).
+- Se os avaliadores controlam as respostas do portal, o portal também é **porta de ataque**, não só fonte de falhas. Perguntei se um texto malicioso viraria comando no banco, se havia credencial no código e se a aplicação respeitava a LGPD ([38](jornada.md#38-segurança-injeção-pelo-portal-senhas-e-lgpd)).
 
 **3. Não confio numa resposta só, inclusive da IA.**
 - Propus revisões por agentes "de olhos frescos", sem o contexto da conversa, comparando modelos ([10](jornada.md#10-revisões-independentes-por-agentes-ideia-do-candidato)), e uma segunda rodada depois das correções ([16](jornada.md#16-segunda-rodada-do-ponto-de-controle-1-e-fechamento)).
