@@ -119,7 +119,7 @@ O [diário](docs/jornada.md) registra o resto: o que foi pedido, o que a IA erro
 
 - **Análise de domínio:** valores estranhos num formato válido (ex.: frete negativo) e transições de status incomuns são gravados como vieram, sem alerta. O próximo passo é uma camada de domínio que só lê o banco ([`docs/modelo/invariantes.md`](docs/modelo/invariantes.md), grupo D).
 - **Ocorrência inserida no meio do histórico de uma entrega finalizada que ninguém abre:** a reconciliação não relê as finais (98% da base), então ela só aparece quando a entrega é aberta. Nenhum caso em 2.015 históricos reais.
-- **Muitas entregas não finais:** a varredura é descartada se passar de 30 min, e a releitura das não finais entra nesse prazo. A ~0,5 histórico por segundo, isso aguenta ~900 não finais; hoje são ~33. Com uma base maior, o prazo deveria valer só para a leitura da lista.
+- **Muitas entregas não finais:** a varredura é descartada se passar de 30 min, e, quando há candidatas a ausente, a releitura das não finais entra nesse prazo (sem candidatas, a varredura conclui antes dela). A ~0,5 histórico por segundo, isso aguenta ~900 não finais; hoje são ~33. Com uma base maior, o prazo deveria valer só para a leitura da lista.
 - **Senha do Postgres no `docker-compose.yml`:** é a do banco local (`rotacerta`/`rotacerta`), publicado só em `127.0.0.1`, não uma credencial do portal; as do portal ficam só no `.env`. Numa instalação compartilhada, ela iria para o `.env`.
 - **Tempo real por push:** a interface consulta a API a cada 4 s; SSE ou WebSocket reduziriam o atraso e o tráfego local.
 - **Interface:** responsividade e tema claro não verificados por completo; parte dos componentes ainda fora das camadas `dominio/aplicacao/adaptadores/apresentacao` ([`apps/web/README.md`](apps/web/README.md)). Sem autenticação, porque é local e escuta só em `127.0.0.1`.
@@ -136,6 +136,7 @@ O [diário](docs/jornada.md) registra o resto: o que foi pedido, o que a IA erro
 | [`docs/dominio.md`](docs/dominio.md) | DDD estratégico: subdomínios, contextos e fronteiras |
 | [`docs/demo.md`](docs/demo.md) | Roteiro da demonstração: o que mostrar e dizer para cada falha |
 | [`docs/jornada.md`](docs/jornada.md) | O diário do trabalho e da interação entre o candidato e a IA |
+| [`docs/raciocinio.md`](docs/raciocinio.md) | Síntese de uma página: como o candidato conduziu o problema e a IA, com links para o diário |
 | [`docs/plans/09-reconciliacao.md`](docs/plans/09-reconciliacao.md) | Plano específico da etapa 9 (reconciliação) |
 | READMEs de [`coletor`](apps/coletor/README.md), [`api`](apps/api/README.md), [`web`](apps/web/README.md) e [`portal-falso`](apps/portal-falso/README.md) | Como cada parte funciona e como testá-la |
 

@@ -665,3 +665,25 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
   - O aviso da interface some quando um pedido dá certo.
   - O registro de incertezas passou a dizer que não se verificou se os `503 servico_indisponivel` do real trazem `Retry-After`.
   - Testes reforçados: a pausa do `Retry-After` vale para uma segunda requisição simultânea; a antecipação tem teste, inclusive "uma vez por hora"; "esgotado recente não volta"; o alerta resolve quando o portal corrige o dado; o teste da reabertura deixou de depender de qual varredura a pega. Dois comentários fora do lugar foram corrigidos.
+
+## 35. Conformidade com o enunciado, meta-revisão e "pelo em ovo"
+
+- **Pedido do candidato:** uma nova revisão com os três modelos, só para garantir que o entregue cumpre o enunciado, "de forma imprescindível".
+- **O que a IA fez:**
+  - três auditores (Haiku × Sonnet × Opus, só leitura) montaram uma matriz requisito por requisito a partir das 183 linhas de `desafio.md`;
+  - como a leitura não confirma o que só a execução mostra, a IA subiu o projeto do zero contra o **portal falso** (projeto e base separados, sem tocar no real): 24 s até tudo saudável, 1.862 entregas e 1.922 históricos;
+  - escreveu um **conferidor independente**, que lê o portal como um cliente qualquer e compara com a API da interface: lista inteira, os 8 status, paginação, busca e 253 históricos. **Zero divergências**;
+  - provocou falhas como os avaliadores fariam: 500 em 30%, 503, latência, JSON truncado, 429, manutenção e sessão derrubada duas vezes (com o login dando 500). Também mexeu nos dados: 13 mudanças de status, 3 entregas novas, uma removida, uma mudança silenciosa, uma retroativa e uma inserida no meio. O coletor não caiu, não gastou o orçamento de logins e voltou sozinho. Depois da reconciliação, o conferidor deu **zero divergências** de novo.
+  - Um comando foi bloqueado por uma checagem de segurança, que leu o `DELETE` HTTP do controle do falso como remoção de arquivos. A IA não contornou a checagem: usou a rota `POST …/desligar`, que o falso já tinha.
+- **A análise da IA e a meta-revisão.** Os auditores confirmaram todos os requisitos obrigatórios. Com os achados deles, a IA apresentou cinco propostas (A a E), tratando como bloqueante a **A**: a reconciliação só roda depois da carga dos históricos, ~83 min contra o real. **Ideia do candidato:** antes de aprovar, mandar os três modelos avaliarem a própria análise (coerência, risco de bugs e se fugia do objetivo). Os três concordaram que os fatos estavam certos e o peso, errado:
+  - **Erro da IA:** a proposta "subir antes da chamada" contrariava o enunciado (seção 6: a demo sobe **do zero, com a base vazia**);
+  - **Erro da IA:** a correção da A no escalonador criaria bugs. Com a rota da lista fora, a carga dos históricos pararia, o que fere a regra do candidato. As confirmações de ausência atrasariam as mudanças de status em até ~3 min. E o painel abriria um alerta falso de contagem durante a carga;
+  - a A já estava documentada no README e no roteiro da demo, e a IA não tinha visto;
+  - exageros: B ("sem alerta": há log e contagem de esgotados), C (o próprio portal não mostra o tipo da ocorrência) e D (um prazo que cresce prenderia a fila serial);
+  - **Falso achado de um revisor:** o Sonnet disse que o README errava ao incluir a releitura das não finais no prazo de 30 min. A IA conferiu: o certo é o que o Opus disse, a releitura conta **quando há candidatas a ausente**. O texto ganhou essa precisão.
+- **Pergunta do candidato: "isso não é pelo em ovo?"** Ele lembrou que o painel, a página de ocorrências e a de sincronização eram bônus, e perguntou se aqueles detalhes travariam o ao vivo. A IA refez a análise sozinha contra o enunciado: a interface exige **no mínimo** lista com filtro e paginação, e detalhe com histórico. Nenhum dos cinco itens trava a demo. O que pesa é subir do zero, mostrar a carga, continuar sincronizado e explicar com as próprias palavras.
+- **Decisão do candidato: não mexer mais no código.** As prioridades passam a ser:
+  1. o envio do repositório (o único requisito ainda não cumprido);
+  2. um ensaio curto do zero contra o real com o código final;
+  3. ensaiar a fala com o `docs/demo.md`.
+- **Pergunta do candidato: o diário mostra como ele raciocina e aprende?** A IA respondeu que mostra as decisões, mas pouco do porquê na voz dele: as entradas 27 e 28 viraram lista de pedidos, e o aprendizado não estava marcado. **Decisão do candidato:** criar uma síntese de uma página, [`raciocinio.md`](raciocinio.md), com os padrões e os links para este diário, escrita pela IA como rascunho para ele revisar com as próprias palavras.
