@@ -29,7 +29,7 @@ Leitura do manual e transcrição para `desafio.md`; login e exploração mínim
 | 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | ✅ Revisado com a skill de bounded contexts; C1 resolvida ([jornada 28](../jornada.md#28-trabalho-da-ia-em-paralelo-ao-codex-portal-falso-docker-isolado-ddd-modelo-com-dados-reais-roteiro-da-demo-e-plano-da-etapa-9)) |
 | 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | ✅ Revisado (Haiku × Sonnet × Opus; segunda rodada do Opus por 3 achados importantes) |
 | 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | ✅ 06/12: subida em 21 s (build sem cache 13 s, imagens base já baixadas); 1 login; lista de 2.201 em 1 min; 2.280 históricos em 83 min (~0,5/s); primeira varredura em 2 min 7 s, painel confere; nenhum alerta. Ensaio curto com o código final (07/12): subida em 23 s, 1 login, 2.613 entregas em 1 min 13 s, nenhum alerta |
-| 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 | |
+| 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 | ✅ Enviado pelo candidato em 07/12 (repositório público); reenviar o mesmo link depois da última mudança, antes do prazo ([jornada 41](../jornada.md#41-envio-do-repositório-e-repositório-público)) |
 
 ## Revisão independente a cada entrega
 
@@ -71,7 +71,7 @@ Levantadas no ensaio de 06/12 ([diário, entrada 32](../jornada.md#32-readme-fin
 - **Não perguntar à equipe** como a demo acessa o portal depois que o acesso fecha. Lidar com pouca informação faz parte da avaliação, e o manual recusa dúvidas sobre o portal "porque descobrir isso é o desafio". O sistema é preparado para os dois casos:
   - **melhor caso:** acesso reaberto, sincronização normal;
   - **pior caso:** modo de espera com dados já sincronizados, retomada automática e contingência com o portal falso, documentada com honestidade no README.
-- **Repositório:** privado no GitHub do candidato durante o desenvolvimento e publicado depois. Se continuar privado no envio, dar acesso de leitura ao usuário que a equipe informar.
+- **Repositório:** privado no GitHub do candidato durante o desenvolvimento e publicado depois. Se continuar privado no envio, dar acesso de leitura ao usuário que a equipe informar. **Publicado pelo candidato em 07/12, no envio.**
 - **`bundle/` no repositório:** vai. *Ressalva dos três revisores da Rev. 3:* publicar o front-end do parceiro num repositório **público** pode contrariar "trate o portal como parceiro real". Reavaliar antes de tornar o repositório público.
 - **Nome do candidato nas amostras:** mantido.
 - **Documentação dividida em pastas** (`docs/plano/`, `docs/modelo/`), com um índice por pasta: cada leitor abre só o que precisa.
