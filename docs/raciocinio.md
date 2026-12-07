@@ -10,6 +10,7 @@ O enunciado avalia "como você investiga, raciocina e encontra soluções" e com
 - Antes de tocar no portal, converti o manual de PDF para Markdown, porque ler PDF é caro para a IA ([1](jornada.md#1-ponto-de-partida-só-um-pdf-0412-noite)).
 - Vi pelo código-fonte da página (Ctrl+U) que o portal era uma aplicação React e propus mapear as rotas **sem fazer requisições**, lendo o que o navegador já tinha carregado; o bundle ficou salvo no repositório ([3](jornada.md#3-mapear-as-páginas-sem-tocar-no-portal)).
 - Quando o login local deu 501, isso provou que nada chegava ao portal real ([4](jornada.md#4-erros-que-o-candidato-percebeu-na-prática)).
+- Ao ver as rotas HTTP no bundle, minha primeira intuição foi **um worker observando o portal o tempo todo**, antes de saber que esse motor era o centro do desafio; ele virou o coletor ([5](jornada.md#5-coletar-o-máximo-localmente-num-único-lote)). Lembrei disso só no fim e pedi o registro deixando claro que veio depois ([36](jornada.md#36-a-ideia-do-worker-registrada-depois)).
 
 **2. Penso em falha parcial e no pior caso.**
 - "Algumas rotas podem cair e outras não": a IA tratava o portal fora do ar como uma coisa só, e isso virou a saúde por rota ([7](jornada.md#7-ideias-do-candidato-que-mudaram-o-desenho)).

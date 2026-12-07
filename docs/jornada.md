@@ -36,6 +36,7 @@ Escrito à medida que acontece. Os marcos 1 a 12 foram registrados no fim da fas
 - **Pedido do candidato:** baixar CSS e o que mais fosse útil, de uma vez, para não ser bloqueado.
 - **A IA planejou offline antes de pedir qualquer coisa.** Descobriu que os tipos de ocorrência **não estão no bundle**, então só amostras de entregas devolvidas, canceladas e com ocorrência os revelariam. Descobriu também que **o login tem limite próprio**, então reusou o cookie em vez de logar de novo.
 - Resultado: 12 requisições espaçadas, nenhum 429, amostras salvas com segredos redigidos, mais o CSS e as fontes.
+- **Ideia do candidato: um worker observando o portal.** *(Acrescentado em 06/12, depois do fim do trabalho, a pedido do candidato; ver a [entrada 36](#36-a-ideia-do-worker-registrada-depois).)* Logo depois de pedir o CSS e o bundle, quando a análise das rotas HTTP começou, o candidato percebeu: se os dados vêm por essas rotas, vai ser preciso **alguma coisa observando o portal o tempo todo**. A ideia foi um worker lendo o portal continuamente. Foi a primeira intuição dele, antes de saber que esse motor era o centro do desafio. Ela virou o **coletor**: um processo separado da API, o único que fala com o portal, que mantém a base igual a ele.
 
 ## 6. Tipagem com Zod
 
@@ -687,3 +688,10 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
   2. um ensaio curto do zero contra o real com o código final;
   3. ensaiar a fala com o `docs/demo.md`.
 - **Pergunta do candidato: o diário mostra como ele raciocina e aprende?** A IA respondeu que mostra as decisões, mas pouco do porquê na voz dele: as entradas 27 e 28 viraram lista de pedidos, e o aprendizado não estava marcado. **Decisão do candidato:** criar uma síntese de uma página, [`raciocinio.md`](raciocinio.md), com os padrões e os links para este diário, escrita pela IA como rascunho para ele revisar com as próprias palavras.
+
+## 36. A ideia do worker, registrada depois
+
+- **O que aconteceu:** ao pedir à IA uma descrição da arquitetura, o candidato lembrou que a primeira ideia dele para o problema tinha sido um **worker lendo o portal continuamente**, e perguntou se isso estava no diário. Não estava: a IA procurou por "worker", "segundo plano" e "ficar lendo" e não achou nada. A ideia tinha ficado só na conversa.
+- **Pedido do candidato:** registrar a ideia **no ponto em que ela aconteceu**, na [entrada 5](#5-coletar-o-máximo-localmente-num-único-lote) (logo depois do CSS e do bundle, quando a análise das rotas HTTP começou), para o diário seguir a ordem real dos fatos. E deixar claro, ali e aqui, que **a lembrança e o registro vieram depois**, no fim do trabalho.
+- **Por que o candidato pediu assim, nas palavras dele:** por transparência. Ele poderia ter inserido a ideia na entrada 5 como se tivesse sido anotada na hora, e preferiu deixar visível que lembrou depois e pediu o registro.
+- **A única edição numa entrada antiga do diário**, que é append-only: o acréscimo na entrada 5 vem marcado com a data e o link para esta entrada.
