@@ -4,7 +4,7 @@ Fatos **validados** ou **observados** em respostas reais. As evidências estão 
 
 - **API:** JSON em `/api/_/...`. **O cabeçalho `X-RC-Client: portal-web/3.4.1` é obrigatório:** com outro valor, até o login responde `400 cliente_nao_suportado` (validado).
 - **Sessão:**
-  - `POST /auth/sessao` devolve um JWT (~3–4 min) e o cookie HttpOnly `rc_rt` (8 h, `Path=/api/_/auth`).
+  - `POST /auth/sessao` devolve um JWT (~3–4 min em 04/12; **2 min em 07/12**, observado no ensaio curto: o portal mudou a validade, e o coletor a lê de cada resposta) e o cookie HttpOnly `rc_rt` (8 h, `Path=/api/_/auth`).
   - `POST /auth/renovar` usa o cookie e **funciona com o token já expirado** (observado). **A cada renovação o cookie é trocado e o anterior é invalidado** (`401 sessao_invalida`; validado).
   - Token vencido em rota autenticada devolve 401 `token_expirado`.
   - **O login tem limite próprio** (`limite_excedido`; inferido do bundle).

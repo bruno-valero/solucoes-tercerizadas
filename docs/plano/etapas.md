@@ -28,7 +28,7 @@ Leitura do manual e transcrição para `desafio.md`; login e exploração mínim
 | 10a | **Complemento da etapa 10, por solicitação do candidato:** consulta da sincronização por entrega e painel próprio ([`interface.md`](interface.md#complemento-da-etapa-10)) | 10 | ✅ Implementada e validada. Revisão Sol e Terra |
 | 11 | DDD estratégico em 1 página (`docs/dominio.md`) — **extra**, não bloqueia nada. Lugar natural da análise de domínio | 4 | ✅ Revisado com a skill de bounded contexts; C1 resolvida ([jornada 28](../jornada.md#28-trabalho-da-ia-em-paralelo-ao-codex-portal-falso-docker-isolado-ddd-modelo-com-dados-reais-roteiro-da-demo-e-plano-da-etapa-9)) |
 | 12 | README (com a seção **"como descobri o funcionamento do portal"**, vinda de `jornada.md`, e as hipóteses da regra 4), `.env.example`, roteiro da demo (o que mostrar para cada falha provável, quais linhas de log apontar, o que dizer enquanto a fase B corre) | 9, 10 | ✅ Revisado (Haiku × Sonnet × Opus; segunda rodada do Opus por 3 achados importantes) |
-| 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | ✅ 06/12: subida em 21 s (build sem cache 13 s, imagens base já baixadas); 1 login; lista de 2.201 em 1 min; 2.280 históricos em 83 min (~0,5/s); primeira varredura em 2 min 7 s, painel confere; nenhum alerta |
+| 13 | **Ensaio final contra o portal real**: clone limpo em outra pasta, base vazia, **build do zero cronometrado** | 12 | ✅ 06/12: subida em 21 s (build sem cache 13 s, imagens base já baixadas); 1 login; lista de 2.201 em 1 min; 2.280 históricos em 83 min (~0,5/s); primeira varredura em 2 min 7 s, painel confere; nenhum alerta. Ensaio curto com o código final (07/12): subida em 23 s, 1 login, 2.613 entregas em 1 min 13 s, nenhum alerta |
 | 14 | **Envio preliminar**; correções; envio final até terça 11:00 | 13 | |
 
 ## Revisão independente a cada entrega
@@ -63,7 +63,7 @@ Ao fim de cada entrega, o código é revisado por três agentes (Haiku × Sonnet
 ## Decisões pendentes do candidato
 
 Levantadas no ensaio de 06/12 ([diário, entrada 32](../jornada.md#32-readme-final-etapa-12-e-ensaio-do-zero-etapa-13)):
-- **Demo e tempo da carga:** os históricos levam ~83 min, e a parte 1 da demo tem ~20 min. Mostrar o "subir do zero" ao vivo (lista em 1 min, históricos chegando, abrir uma entrega busca o dela na hora) ou subir antes da chamada?
+- ~~**Demo e tempo da carga**~~: resolvida pelo enunciado (seção 6: a demo sobe **do zero, com a base vazia**), [diário, entrada 35](../jornada.md#35-conformidade-com-o-enunciado-meta-revisão-e-pelo-em-ovo). Os históricos levam ~83 min (~110 min com as 2.613 entregas de 07/12) e a parte 1 tem ~20 min: a demo mostra a lista completa em ~1 min, os históricos chegando, e abrir uma entrega busca o dela na hora.
 - ~~**Ritmo dos históricos**~~: resolvida em 06/12 ([diário, entrada 33](../jornada.md#33-o-ritmo-dos-históricos-é-o-teto-do-portal)). O teto de ~1,5/s era uma premissa errada; ~0,5/s é a recomposição da cota do portal, e o limitador fica como está.
 
 ## Decisões do candidato

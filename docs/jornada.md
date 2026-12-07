@@ -695,3 +695,25 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
 - **Pedido do candidato:** registrar a ideia **no ponto em que ela aconteceu**, na [entrada 5](#5-coletar-o-máximo-localmente-num-único-lote) (logo depois do CSS e do bundle, quando a análise das rotas HTTP começou), para o diário seguir a ordem real dos fatos. E deixar claro, ali e aqui, que **a lembrança e o registro vieram depois**, no fim do trabalho.
 - **Por que o candidato pediu assim, nas palavras dele:** por transparência. Ele poderia ter inserido a ideia na entrada 5 como se tivesse sido anotada na hora, e preferiu deixar visível que lembrou depois e pediu o registro.
 - **A única edição numa entrada antiga do diário**, que é append-only: o acréscimo na entrada 5 vem marcado com a data e o link para esta entrada.
+
+## 37. Ensaio curto do zero com o código final
+
+- **Pedido do candidato:** rodar um ensaio curto do zero contra o portal real, com o código final, e apagar a pasta do ensaio no fim.
+- **Como a IA fez:**
+  - clone limpo, no commit final, numa pasta temporária. O clone pelo GitHub travou, porque o repositório é privado e o git ficou pedindo credenciais; a IA clonou do repositório local, idêntico ao remoto;
+  - comandos do README, mas num projeto Docker separado (`-p rotacerta-ensaio`, outras portas), com build sem cache. O volume real (`rotacerta_dados-pg`) não foi tocado;
+  - ~4 min de coletor. Depois foram apagados os containers, o volume do ensaio e o clone, que tinha uma cópia do `.env`.
+- **Resultado:**
+  - subida em 23 s (build sem cache em 15 s);
+  - 1 login;
+  - lista de **2.613 entregas** em 1 min 13 s, autoverificação ok;
+  - históricos a ~0,4 por segundo e subindo;
+  - 500, 503 e lentidão do real absorvidos;
+  - o incremental pegou uma entrega criada depois da carga;
+  - nenhum alerta.
+  - O item do checklist "sobe do zero com os comandos do README, testado em uma base vazia" fica cumprido com o código final.
+- **Achados (registrados em `docs/plano/portal.md`, no registro de incertezas e no modelo de carga):**
+  - **o portal encurtou o token de ~3–4 min para 2 min.** O coletor renovou sozinho, sem login extra, porque lê a validade de cada resposta: mais uma prova de que o portal evolui;
+  - **a conta cresceu de 2.201 para 2.613 entregas**, e a carga completa dos históricos passa de ~83 para ~110 min estimados. A lista continua aparecendo em ~1 min.
+- **Erro da IA, percebido na hora:** a primeira leitura da página Sincronização indicou "2 alertas abertos". Era o script contando as chaves do bloco de alertas. A consulta direta ao banco mostrou zero.
+- **Decisão pendente que o enunciado resolve:** "subir antes da chamada ou do zero ao vivo" saiu da lista do plano. A seção 6 manda subir do zero ([entrada 35](#35-conformidade-com-o-enunciado-meta-revisão-e-pelo-em-ovo)).
