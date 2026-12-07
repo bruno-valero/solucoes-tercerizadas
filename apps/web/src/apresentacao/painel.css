@@ -89,6 +89,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Valor parcial (tempo médio com os históricos ainda chegando): amarelo, como os avisos. */
+.painel-indicador-parcial { color: var(--alerta); }
+
 .painel-indicador-numero small {
   font-size: 0.95rem;
   letter-spacing: normal;

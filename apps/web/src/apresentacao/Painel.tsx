@@ -51,13 +51,15 @@ export function Painel() {
   );
 }
 
-function Indicador({ nome, valor, resumo, detalhe, unidade, filtros }: {
+function Indicador({ nome, valor, resumo, detalhe, unidade, filtros, parcial }: {
   nome: string;
   valor: string;
   resumo: string;
   detalhe: string;
   unidade?: string;
   filtros?: Partial<FiltrosLista>;
+  /** Valor ainda parcial (ex.: históricos chegando): destacado em amarelo. */
+  parcial?: boolean;
 }) {
   const abrir = filtros ? () => abrirLista(filtros) : undefined;
   return (
@@ -86,7 +88,7 @@ function Indicador({ nome, valor, resumo, detalhe, unidade, filtros }: {
           {nome}
         </Tooltip>
       </dt>
-      <dd className="painel-indicador-numero">{valor}{unidade && <small> {unidade}</small>}</dd>
+      <dd className={parcial ? "painel-indicador-numero painel-indicador-parcial" : "painel-indicador-numero"}>{valor}{unidade && <small> {unidade}</small>}</dd>
       <dd className="painel-auxiliar">{resumo}</dd>
     </div>
   );
@@ -123,8 +125,9 @@ function Indicadores({ dados }: { dados: PainelApi["indicadores"] }) {
         nome="Tempo médio de entrega"
         valor={exibicao.valor}
         unidade={exibicao.unidade}
-        resumo="Da coleta à entrega, últimos 30 dias"
+        resumo={exibicao.parcial ? "Parcial: históricos ainda chegando" : "Da coleta à entrega, últimos 30 dias"}
         detalhe={exibicao.detalhe}
+        parcial={exibicao.parcial}
       />
     </dl>
   );

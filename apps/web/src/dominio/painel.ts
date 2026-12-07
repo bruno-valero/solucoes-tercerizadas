@@ -14,37 +14,44 @@ export function escalaDeContagens(pico: number) {
   };
 }
 
-/** Abaixo desta fração das entregues com histórico avaliado, a média ainda não representa o período. */
+/** Abaixo desta fração das entregues com histórico avaliado, a média ainda é parcial. */
 export const COBERTURA_MINIMA_TEMPO_MEDIO = 0.9;
 const decimalUmaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const inteiro = new Intl.NumberFormat("pt-BR");
 const porcento = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 0 });
 
 /**
- * Como mostrar o tempo médio de entrega (da coleta à entrega, 30 dias). Em **dias**, como o portal
+ * Como mostrar o tempo médio de entrega (da coleta à entrega, 30 dias): em **dias**, como o portal
  * ("0,9 dias"). A coleta só existe no histórico, que chega uma entrega por vez, das mais recentes
- * para as mais antigas: no começo da carga a média sai de poucas entregas recentes, de ciclo curto
- * (horas), e engana. Por isso, abaixo da cobertura mínima, mostra quanto já chegou em vez do número.
+ * para as mais antigas: no começo da carga a média sai de poucas entregas recentes, de ciclo curto.
+ * Abaixo da cobertura mínima, o número continua na tela, marcado como `parcial` (a interface o
+ * destaca em amarelo) e o detalhe diz quanto já chegou.
  */
 export function exibicaoTempoMedio(t: { horas: number | null; avaliadas: number; elegiveis: number }): {
   valor: string;
   unidade?: string;
   detalhe: string;
+  parcial: boolean;
 } {
-  if (t.elegiveis === 0) return { valor: "—", detalhe: "Nenhuma entrega concluída nos últimos 30 dias." };
-  const cobertura = t.avaliadas / t.elegiveis;
-  const contagem = `${inteiro.format(t.avaliadas)} de ${inteiro.format(t.elegiveis)} entregas concluídas`;
-  if (t.horas === null || cobertura < COBERTURA_MINIMA_TEMPO_MEDIO) {
+  if (t.horas === null || t.elegiveis === 0) {
     return {
       valor: "—",
-      unidade: `aguardando históricos (${porcento.format(cobertura)})`,
-      detalhe: `${contagem} já têm o histórico com a coleta. A média aparece quando chegar a ${porcento.format(COBERTURA_MINIMA_TEMPO_MEDIO)}: antes disso ela viria só das entregas mais recentes, de ciclo curto.`,
+      detalhe: t.elegiveis === 0
+        ? "Nenhuma entrega concluída nos últimos 30 dias."
+        : "Nenhum histórico com a coleta registrada ainda: a média aparece quando os históricos começarem a chegar.",
+      parcial: t.elegiveis > 0,
     };
   }
+  const cobertura = t.avaliadas / t.elegiveis;
+  const contagem = `${inteiro.format(t.avaliadas)} de ${inteiro.format(t.elegiveis)} entregas concluídas`;
   const dias = t.horas / 24;
+  const parcial = cobertura < COBERTURA_MINIMA_TEMPO_MEDIO;
   return {
     valor: decimalUmaCasa.format(dias),
     unidade: dias === 1 ? "dia" : "dias",
-    detalhe: `Média de ${contagem} com o histórico em dia e a coleta registrada.`,
+    detalhe: parcial
+      ? `Parcial (${porcento.format(cobertura)}): ${contagem} já têm o histórico com a coleta. Os históricos chegam das entregas mais recentes para as mais antigas, então a média ainda vai mudar até a carga terminar.`
+      : `Média de ${contagem} com o histórico em dia e a coleta registrada.`,
+    parcial,
   };
 }
