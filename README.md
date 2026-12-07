@@ -4,7 +4,7 @@ Aplicação local que sincroniza as entregas de uma empresa a partir do **portal
 
 O portal **não tem API pública nem documentação**: descobrir como ele funciona faz parte do desafio. O enunciado completo está em [`desafio.md`](desafio.md).
 
-**Sumário:** [Subir do zero](#subir-do-zero) · [Arquitetura](#arquitetura) · [Como o portal foi descoberto](#como-o-funcionamento-do-portal-foi-descoberto) · [Sessão, limites, falhas, deduplicação e atualização](#sessão-limites-falhas-deduplicação-e-atualização) · [O que guardamos além das entregas](#o-que-guardamos-além-das-entregas) · [Logs](#logs) · [Hipóteses não confirmadas](#hipóteses-não-confirmadas) · [Uso da IA](#uso-da-ia) · [O que ficou de fora](#o-que-ficou-de-fora-e-próximos-passos) · [Documentação](#documentação) · [Desenvolvimento](#desenvolvimento)
+**Sumário:** [Subir do zero](#subir-do-zero) · [Arquitetura](#arquitetura) · [Como o portal foi descoberto](#como-o-funcionamento-do-portal-foi-descoberto) · [Sessão, limites, falhas, deduplicação e atualização](#sessão-limites-falhas-deduplicação-e-atualização) · [O que guardamos além das entregas](#o-que-guardamos-além-das-entregas) · [Segurança e dados pessoais](#segurança-e-dados-pessoais-lgpd) · [Logs](#logs) · [Hipóteses não confirmadas](#hipóteses-não-confirmadas) · [Uso da IA](#uso-da-ia) · [O que ficou de fora](#o-que-ficou-de-fora-e-próximos-passos) · [Documentação](#documentação) · [Desenvolvimento](#desenvolvimento)
 
 ## Subir do zero
 
@@ -88,6 +88,12 @@ O desafio diz que não é necessário guardar sessões, logs e indicadores do pa
 - **o estado operacional** (modo do coletor, fila de históricos, saúde por rota, alertas e contadores), que alimenta a página Sincronização.
 
 Indicadores, mapa e gráficos não são guardados: o painel da nossa interface os calcula a partir das entregas.
+
+## Segurança e dados pessoais (LGPD)
+
+- **Credenciais:** a senha do portal fica só no `.env` (fora do git e da imagem; nunca esteve no histórico). Ela sai só no login, por HTTPS, nunca vai para o banco e é redigida se aparecer num log. Não é guardada como hash porque o coletor precisa enviá-la ao portal, não conferi-la. No banco ficam só os tokens de sessão (2 min e 8 h), em texto puro, para um reinício não gastar login; a API nunca lê essa tabela. As únicas senhas no código são as do Postgres local (só em `127.0.0.1`) e as do portal falso. Recomendado: `chmod 600 .env`.
+- **Dados vindos do portal são tratados como não confiáveis:** todo valor vai ao banco como parâmetro, e os nomes de coluna vêm de uma lista fixa nossa (sem SQL injection); a interface mostra tudo como texto (sem XSS); o log mostra caracteres de controle como `\n` (sem linha forjada no terminal). Testado em 07/12 com um portal falso "malicioso" ([diário, entrada 38](docs/jornada.md#38-segurança-injeção-pelo-portal-senhas-e-lgpd)).
+- **LGPD:** o único dado pessoal é o nome do destinatário (com cidade e UF), quando é pessoa física; o portal não expõe CPF, endereço, telefone nem e-mail. A base guarda só o que o desafio pede, tudo é local e sem terceiros, a interface só abre em `127.0.0.1` e os logs não trazem nomes. Num produto, faltariam: prazo de retenção e exclusão (hoje só o `make zerar` apaga), criptografia em repouso do banco e dos tokens, controle de acesso na interface e um filtro no JSON bruto, que guarda o que o portal mandar.
 
 ## Logs
 

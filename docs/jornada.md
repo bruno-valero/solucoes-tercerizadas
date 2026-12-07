@@ -717,3 +717,25 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
   - **a conta cresceu de 2.201 para 2.613 entregas**, e a carga completa dos históricos passa de ~83 para ~110 min estimados. A lista continua aparecendo em ~1 min.
 - **Erro da IA, percebido na hora:** a primeira leitura da página Sincronização indicou "2 alertas abertos". Era o script contando as chaves do bloco de alertas. A consulta direta ao banco mostrou zero.
 - **Decisão pendente que o enunciado resolve:** "subir antes da chamada ou do zero ao vivo" saiu da lista do plano. A seção 6 manda subir do zero ([entrada 35](#35-conformidade-com-o-enunciado-meta-revisão-e-pelo-em-ovo)).
+
+## 38. Segurança: injeção pelo portal, senhas e LGPD
+
+- **Pergunta do candidato, depois de enviar o repositório no portal:** os avaliadores podem alterar as respostas do portal. Daria para fazer SQL injection por ali? A aplicação está defendida?
+- **Análise da IA no código:**
+  - todo valor vai ao banco como parâmetro (postgres.js com template marcado);
+  - os nomes de coluna vêm de uma lista fixa do contrato, nunca de chaves do portal;
+  - os poucos SQL montados como texto usam só constantes nossas (a ordenação vem de uma tabela fixa, a lista de colunas é fixa, as migrações vêm do repositório);
+  - os parâmetros da API passam pelo Zod, e a busca escapa o `LIKE`;
+  - a interface não usa HTML cru em lugar nenhum;
+  - o código de rastreio entra na URL do detalhe codificado.
+- **Prova no portal falso "malicioso":**
+  - um status `entregue'; DROP TABLE entregas; --`, um tipo `x' OR '1'='1` e uma descrição com `<script>` foram gravados literalmente, e as 9 tabelas e as 1.862 entregas continuaram intactas;
+  - uma busca com SQL pela API devolveu 0 resultados, e uma ordenação com SQL foi recusada com 400;
+  - o XSS foi conferido só no código: não havia navegador headless na máquina.
+- **Achado da IA: linha forjada no log.** Um status com quebra de linha fez aparecer no terminal `[sessao] login nº 99 (linha FORJADA)` como se fosse real. Não afetava os dados, mas os logs são o que a demo mostra.
+- **Pedido do candidato:** checar se a correção podia introduzir bugs e se era delicada, e só então corrigir. A IA conferiu que nenhuma mensagem legítima tinha quebra de linha, que o escape vem depois da redação dos segredos e que a API usa outro log. **Correção:** os caracteres de controle saem visíveis (`\n`, `\r`, `\u001b`), e o tab fica. Três testes novos; suíte completa 477 de 477.
+- **Pergunta do candidato: senhas e chaves estão seguras? A senha é criptografada? E a LGPD/GDPR?**
+  - O `.env` está fora do git e da imagem e nunca entrou no histórico. Não há token no histórico, e as únicas senhas no código são a do Postgres local e a do portal falso. A IA não varreu o histórico pela senha real, porque isso exigiria ler o `.env` (o `AGENTS.md` proíbe), e deixou ao candidato um comando que só imprime a contagem. Recomendou `chmod 600 .env`, porque a permissão estava `664`.
+  - A aplicação não tem login próprio. A senha é a do portal e não pode virar hash, porque o coletor precisa enviá-la: ela sai só por HTTPS, nunca vai para o banco e é redigida nos logs. Os tokens de sessão ficam em texto puro no Postgres local, por escolha.
+  - LGPD (o GDPR é o equivalente europeu): o dado pessoal é o nome do destinatário pessoa física. O que está alinhado: necessidade, tudo local, logs sem nomes. O que um produto exigiria: retenção, criptografia em repouso, controle de acesso e filtro no JSON bruto.
+- **Decisão do candidato:** registrar esta análise e acrescentar ao README a seção "Segurança e dados pessoais (LGPD)".
