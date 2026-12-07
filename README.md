@@ -17,7 +17,29 @@ make zerar        # base vazia (apaga também a sessão salva: o próximo iníci
 make local        # build, banco, migrações, API + interface e coletor; segue os logs do coletor
 ```
 
-No ensaio (clone limpo, base vazia), a subida levou 21 s, com as imagens base do Docker já baixadas; repetido em 07/12 com o código final, 23 s. A interface abre em **http://localhost:3000** (`PORTA_API`) assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados. `make do-zero` faz `zerar` + build sem cache + `local` (ensaio cronometrado).
+Ou, num passo só, depois do `make env` e do `.env` preenchido:
+
+```bash
+make do-zero      # zerar + rebuild da imagem sem cache + local: o "do zero" completo
+```
+
+No ensaio (clone limpo, base vazia), a subida levou 21 s, com as imagens base do Docker já baixadas; repetido em 07/12 com o código final, 23 s. A interface abre em **http://localhost:3000** (`PORTA_API`) assim que a API sobe; a lista se preenche durante a carga inicial. `Ctrl+C` só fecha os logs: `make logs` os reabre e `make parar` para tudo mantendo os dados.
+
+Todos os alvos do Makefile (`make ajuda` lista os mesmos):
+
+| Comando | O que faz |
+|---|---|
+| `make env` | Cria o `.env` a partir do `.env.example` (nunca sobrescreve um existente) |
+| `make local` | Sobe tudo no Docker (banco, migração, API com a interface, coletor) e segue os logs do coletor; com dados, retoma de onde parou |
+| `make zerar` | Apaga a base e a sessão salva do portal (containers e volume); o próximo início gasta um login |
+| `make do-zero` | `zerar` + build da imagem sem cache + `local` |
+| `make logs` | Reabre os logs do coletor |
+| `make parar` | Para os serviços mantendo os dados |
+| `make falso` | Contingência: sobe tudo do zero contra o portal falso, em projeto, base e portas separados |
+| `make falso-parar` | Para a contingência e apaga a base dela |
+| `make dev` | Só o Postgres no Docker; API, coletor e interface no host, com recarga (desenvolvimento) |
+| `make testar` | Typecheck, validação das amostras e testes |
+| `make ajuda` | Lista os alvos |
 
 Sem `make` (por exemplo no Windows): copiar `.env.example` para `.env` e preenchê-lo, depois `docker compose down -v`, `docker compose up -d --build --wait` e `docker compose logs -f coletor`. Esse caminho não confere as credenciais antes de subir; com elas vazias, o coletor entra em modo parado sem tentar login.
 

@@ -770,3 +770,8 @@ Enquanto o Codex trabalhava no front-end, o candidato pediu à IA tarefas que n�
 - **Decisão do candidato:** tornou o repositório **público** e enviou o link no portal ("Enviar repositório"). Antes disso, já tinha enviado uma vez e reenviado o mesmo link depois de uma mudança.
 - **Pergunta do candidato: se o link não muda, por que reenviar?** O enunciado (seção 5) só diz que dá para enviar mais de uma vez e que "vale o último envio"; não diz se a equipe olha o repositório no prazo ou como estava no envio. Recomendação da IA: reenviar o mesmo link uma vez depois da última mudança, antes do prazo (terça, 11:00). Não custa nada e elimina a dúvida.
 - **Ponto em aberto, levantado pela IA:** com o repositório público, ficam visíveis duas coisas que o plano marcava para "reavaliar antes de tornar público" (`docs/plano/etapas.md`, Decisões do candidato): o `bundle/`, cópia do front-end do portal (a ressalva dos três revisores era a relação com o parceiro), e o login `bruno.nunes` nas amostras. Não são segredos (os tokens estão redigidos). Fica com o candidato decidir se mantém público, volta a privado com acesso para a equipe ou tira os arquivos.
+
+## 42. O README precisa ter todos os comandos de subida
+
+- **Ressalva do candidato:** a FAQ do enunciado diz que a única exigência é "conseguir subir do zero com as instruções do README". O `make do-zero` existia no Makefile, mas no README aparecia só no fim de um parágrafo, e alguns alvos (`make ajuda`, `make falso-parar`) nem apareciam.
+- **Decisão do candidato:** o `make do-zero` vai para o bloco de comandos de "Subir do zero", e o README ganha a tabela com todos os alvos do Makefile, cada um com o que faz.
