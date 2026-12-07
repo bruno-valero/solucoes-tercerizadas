@@ -208,8 +208,9 @@ export const PainelApi = z.object({
   por_status: z.array(z.object({ status: TextoOuNulo, total: ContagemPainel })),
   por_dia: z.array(z.object({
     dia: Data,
+    /** Entregas registradas no dia: o que o portal chama de "Despachadas" no gráfico de 14 dias. */
     criadas: ContagemPainel,
-    /** Entregas pela primeira saída de filial registrada no histórico. */
+    /** Entregas pela primeira saída de filial registrada no histórico (não é a série do portal). */
     despachadas: ContagemPainel,
     entregues: ContagemPainel,
   })).length(14),

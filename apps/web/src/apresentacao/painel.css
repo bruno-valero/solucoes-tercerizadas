@@ -358,7 +358,7 @@
   background: var(--serie);
 }
 
-.painel-serie-despachadas { --serie: var(--destaque); }
+.painel-serie-criadas { --serie: var(--destaque); }
 .painel-serie-entregues { --serie: var(--ok); }
 
 .painel-tooltip-grafico {

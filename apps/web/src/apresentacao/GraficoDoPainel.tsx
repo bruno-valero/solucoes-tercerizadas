@@ -7,8 +7,11 @@ import { TooltipDeSincronizacao } from "./TooltipDeSincronizacao.tsx";
 const LARGURA = 560;
 const ALTURA = 154;
 const MARGEM_EIXO = 8;
+// "Despachadas" é o que o portal chama assim: o bundle desenha o campo `criadas` do painel
+// (`dataKey:"criadas", name:"Despachadas"`), ou seja, a data de registro da entrega. Vem da lista,
+// então bate com o portal desde o primeiro minuto da carga (não depende dos históricos).
 const SERIES = [
-  { chave: "despachadas", rotulo: "Despachadas" },
+  { chave: "criadas", rotulo: "Despachadas" },
   { chave: "entregues", rotulo: "Entregues" },
 ] as const;
 
@@ -29,7 +32,7 @@ export function GraficoDoPainel({ dados, agora, avisos }: {
   const indiceSelecionado = dados.findIndex((dia) => dia.dia === selecionado);
   const ativo = indiceSelecionado >= 0 ? indiceSelecionado : ultimo;
   const diaAtivo = dados[ativo];
-  const pico = Math.max(0, ...dados.map((dia) => Math.max(dia.despachadas, dia.entregues)));
+  const pico = Math.max(0, ...dados.map((dia) => Math.max(dia.criadas, dia.entregues)));
   const { marcas, topo } = escalaDeContagens(pico);
   const zero = ALTURA - MARGEM_EIXO;
   const yDaMarca = (valor: number) => zero - (valor / topo) * (ALTURA - 2 * MARGEM_EIXO);
@@ -143,7 +146,7 @@ export function GraficoDoPainel({ dados, agora, avisos }: {
           <button type="button" aria-label="Dia anterior" disabled={ativo === 0} onClick={() => selecionar(dados[ativo - 1].dia)}>←</button>
           <output>
             <strong>{diaAtivo.dia === hoje ? "Hoje · parcial" : formatarData(diaAtivo.dia)}</strong>
-            <span>{formatarInteiro(diaAtivo.despachadas)} despachadas · {formatarInteiro(diaAtivo.entregues)} entregues</span>
+            <span>{formatarInteiro(diaAtivo.criadas)} despachadas · {formatarInteiro(diaAtivo.entregues)} entregues</span>
           </output>
           <button type="button" aria-label="Próximo dia" disabled={ativo === ultimo} onClick={() => selecionar(dados[ativo + 1].dia)}>→</button>
         </div>
